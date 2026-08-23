@@ -24,6 +24,7 @@ declare function describePdfFallback(cfg: Record<string, any>, filePath: string)
  * - formatFromPath 识别格式并显式传给上面两个函数（CSV 等无签名的格式必须显式命名）；
  * - 任一步失败都容错降级，绝不因"含图片/无法转换"而整体报错：文本拿不到就只描述内嵌图片，
  *   图片描述失败只记录该图片错误，都不会中断整份文档的解析。
+ * - 不设上限：文档 Markdown 全文保留（不截断），内嵌图片/扫描页全部交给多模态识别（按 concurrency 排队）。
  */
 declare function processDocument(ctx: any, cfg: Record<string, any>, cwd: string, filePath: string, fileName: string, limitImages?: number, onProgress?: (patch: {
     stage: string;

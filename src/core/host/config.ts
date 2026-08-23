@@ -54,11 +54,15 @@ export const Config = z.object({
     reasoningEffort: z.string().default('medium').description('启用思考模式时发送的 reasoning_effort 值'),
     thinking: z.boolean().default(false).description('是否启用多模态模型的思考模式（默认禁止）'),
     describePrompt: z.string().default(DEFAULT_DESCRIBE_PROMPT).description('发送给多模态模型识图时的固定提问'),
-    enableVariants: z.boolean().default(true).description('为文本-only 主模型注册 omnifile-* 图像变体提供商'),
+    enableVariants: z.boolean().default(true).description('为文本-only 主模型注册 omnifile-* 图像变体提供商（固定默认开启）'),
     timeoutMs: z.number().default(60000).description('单次多模态调用的超时（毫秒）'),
     maxFileBytes: z.number().default(50 * 1024 * 1024).description('单个上传文件大小上限'),
-    maxDocImages: z.number().default(8).description('单个文档最多交给多模态识别的内嵌图片数'),
-    docMaxChars: z.number().default(120000).description('文档转 Markdown 后保留的最大字符数（超出部分截断）'),
+    /* 以下三项不再作为限制/可配置项（字段保留仅为兼容旧 settings.yaml，代码不再按它们截断/限量）：
+     *  - maxDocImages：文档内嵌图片全部交给多模态识别（图片按 concurrency 排队），不设数量上限；
+     *  - docMaxChars：文档转 Markdown 不截断，交由大模型上下文长度自行处理；
+     *  - maxNameChars：文件名固定 120 字符。 */
+    maxDocImages: z.number().default(8).description('（已取消限制，保留兼容旧配置）'),
+    docMaxChars: z.number().default(120000).description('（已取消限制，保留兼容旧配置）'),
     concurrency: z.number().default(1).description('调用多模态模型的并发数（默认 1）'),
     temperature: z.number().default(0.7).description('多模态模型采样温度（0-2，默认 0.7）'),
     topP: z.number().default(1).description('多模态模型 nucleus 采样 top_p（0-1）'),
@@ -67,8 +71,9 @@ export const Config = z.object({
     describeCacheMax: z.number().default(300).description('多模态识图结果缓存条数上限（LRU，默认 300）'),
     listMaxFiles: z.number().default(2000).description('@ 文件选择器最多列出工作区文件数（默认 2000）'),
     listMaxDepth: z.number().default(12).description('@ 文件选择器递归遍历最大深度（默认 12）'),
-    maxNameChars: z.number().default(120).description('文件名清洗后的最大长度，字符（默认 120）'),
-    maxBatchImages: z.number().default(20).description('一次粘贴/拖拽最多放入原生附件的图片数（客户端，默认 20）'),
+    maxNameChars: z.number().default(120).description('文件名清洗后的最大长度（固定 120，不提供修改）'),
+    maxBatchFiles: z.number().default(20).description('单次上传文件总数上限（图片也是文件；默认 20）'),
+    maxBatchImages: z.number().default(0).description('已废弃，改用 maxBatchFiles；0=未设置（保留兼容旧配置）'),
     progressPollMs: z.number().default(400).description('解析进度轮询间隔，毫秒（客户端，默认 400）'),
 })
 

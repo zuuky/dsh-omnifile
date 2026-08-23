@@ -1,9 +1,8 @@
 /**
- * 纯文本处理：解码（多编码）、二进制检测、HTML 剥离、截断与 processText。
+ * 纯文本处理：解码（多编码）、二进制检测、HTML 剥离与 processText。
  */
 import fs from 'node:fs/promises'
 import { extname } from 'node:path'
-import { docChars } from '../../../core/host/config.js'
 
 /** 统计字符串中的替换字符（U+FFFD）个数。 */
 function countReplacement(text: string): number {
@@ -209,8 +208,8 @@ async function processText(ctx: any, cfg: Record<string, any>, cwd: string, file
         raw = htmlToText(raw)
         if (raw === '') raw = decodeText(bytes)
     }
-    const { body, truncated } = truncateLong(raw, docChars(cfg))
-    return { markdown: body, images: [], truncated }
+    /* 不截断：全文保留，交由大模型上下文长度自行处理（截断会导致内容跑偏）。 */
+    return { markdown: raw, images: [], truncated: false }
 }
 
 export {

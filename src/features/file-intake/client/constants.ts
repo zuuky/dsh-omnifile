@@ -7,7 +7,7 @@ const LBL_ADD_FILES = '添加本地文件（可多选，支持拖拽/粘贴）'
 /* 客户端限额缺省值（启动时由 /api/omnifile/config 覆盖）。 */
 const DEFAULT_LIMITS = {
     maxFileBytes: 50 * 1024 * 1024,
-    maxBatchImages: 20,
+    maxBatchFiles: 20,
     progressPollMs: 400,
 }
 /* @ 候选菜单最多返回条数 */

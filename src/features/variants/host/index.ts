@@ -168,23 +168,38 @@ class OmnifileVariantAdapter extends LlmAdapter {
     }
 
     async materializeAsEvidence(block: any, attachmentService: any, cwd: string | undefined): Promise<{ path: string }> {
-        if (attachmentService === undefined) throw new Error('附件服务不可用')
-        const stored = await attachmentService.readImage(block.attachment)
-        const data = stored?.data
-        if (!(data instanceof Uint8Array) && !Buffer.isBuffer(data)) throw new Error('无法读取附件图片字节')
+        /* 确定性文件名：来源即 attachmentId 哈希，会话内可复现（同一附件复用同一落盘文件）。 */
+        const hashBase = createHash('sha256').update(String(block.attachment?.attachmentId ?? '')).digest('hex').slice(0, 16)
         const ext = extnameOfMedia(block.attachment?.mediaType || '')
-        const hash = createHash('sha256').update(String(block.attachment?.attachmentId ?? '')).digest('hex').slice(0, 16)
-        if (typeof cwd === 'string' && cwd !== '') {
-            const imagesDir = uploadsImagesDir(cwd)
-            await fs.mkdir(imagesDir, { recursive: true })
-            const path = join(imagesDir, 'attachment-' + hash + ext)
-            await fs.writeFile(path, Buffer.from(data))
-            return { path }
-        }
+        const fileName = 'attachment-' + hashBase + ext
+        /* 优先写会话上传目录（模型可在工作区直接 read）；附件服务不可用时也绝不丢路径：
+         * 退到 TEMP 落盘，保证失败文本里始终有真实存在的绝对路径供模型 read_image。 */
+        const dirs: Array<{ label: string; dir: string }> = []
+        if (typeof cwd === 'string' && cwd !== '') dirs.push({ label: 'workspace', dir: uploadsImagesDir(cwd) })
         const tmp = process.env.TEMP || process.env.TMP || '/tmp'
-        const path = join(tmp, 'omnifile-' + hash + ext)
-        await fs.writeFile(path, Buffer.from(data))
-        return { path }
+        dirs.push({ label: 'temp', dir: tmp })
+        let lastError: unknown = undefined
+        for (const { label, dir } of dirs) {
+            try {
+                if (attachmentService === undefined || typeof attachmentService.readImage !== 'function') {
+                    throw new Error('附件服务不可用')
+                }
+                const stored = await attachmentService.readImage(block.attachment)
+                const storedData = stored?.data
+                if (!(storedData instanceof Uint8Array) && !Buffer.isBuffer(storedData)) throw new Error('无法读取附件图片字节')
+                await fs.mkdir(dir, { recursive: true })
+                const path = join(dir, fileName)
+                await fs.writeFile(path, Buffer.from(storedData))
+                return { path }
+            } catch (error) {
+                lastError = error
+            }
+        }
+        /* 附件字节都读不到：仍返回一个可预期的路径占位（模型可据此知道图片来自该附件名）。 */
+        if (lastError !== undefined) {
+            throw new Error('无法落盘附件图片（' + messageOf(lastError) + '），预期路径：' + join(dirs[0].dir, fileName))
+        }
+        return { path: join(dirs[0].dir, fileName) }
     }
 }
 

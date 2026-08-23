@@ -75,13 +75,29 @@ function installConversationNav(ctx: any): void {
         if (strip.style.left !== stripLeft + 'px') strip.style.left = stripLeft + 'px'
     }
     let posScheduled = false
+    let posRaf = 0
+    let posTimer = 0
+    const cancelPosition = () => {
+        if (posRaf > 0) cancelAnimationFrame(posRaf)
+        if (posTimer > 0) clearTimeout(posTimer)
+        posRaf = 0
+        posTimer = 0
+        posScheduled = false
+    }
     const requestPosition = () => {
-        if (posScheduled) return
+        cancelPosition()
         posScheduled = true
-        requestAnimationFrame(() => {
+        /* 原生窗口（DSH Desktop 最大化/缩放/分栏等）后布局常滞后一帧：单次 rAF 会读到旧尺寸，
+         * 导致导航停在原位置、挡住对话框，直到滚动/点击才被重新定位。这里连续两帧 + 短超时兜底，
+         * 覆盖布局在后续帧才落定的情况。 */
+        posRaf = requestAnimationFrame(() => {
+            position()
+            posRaf = requestAnimationFrame(() => position())
+        })
+        posTimer = setTimeout(() => {
             posScheduled = false
             position()
-        })
+        }, 100)
     }
 
     /* ── 视口内当前用户消息 → 激活圆点 ── */

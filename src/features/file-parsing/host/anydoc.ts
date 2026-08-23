@@ -7,12 +7,11 @@ import { randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { messageOf } from '../../../core/index.js'
-import { imageBudget, docChars, DEFAULT_DESCRIBE_PROMPT } from '../../../core/host/config.js'
+import { DEFAULT_DESCRIBE_PROMPT } from '../../../core/host/config.js'
 import { extnameOfMedia, describeImageCached } from '../../vision/host/describe.js'
 import { sanitizeName, uploadsImagesDir } from '../../../core/host/paths.js'
 import { createLimiter } from '../../../core/host/limiter.js'
 import { debugLog } from '../../../core/host/logger.js'
-import { truncateLong } from './text.js'
 
 /* ═══════════════════════════════════════════════════════════════════
  * 纯扫描/纯图片 PDF 兜底：anydoc 转不出文本时，用 Python(PyMuPDF) 把每页
@@ -98,6 +97,7 @@ async function describePdfFallback(cfg: Record<string, any>, filePath: string): 
  * - formatFromPath 识别格式并显式传给上面两个函数（CSV 等无签名的格式必须显式命名）；
  * - 任一步失败都容错降级，绝不因"含图片/无法转换"而整体报错：文本拿不到就只描述内嵌图片，
  *   图片描述失败只记录该图片错误，都不会中断整份文档的解析。
+ * - 不设上限：文档 Markdown 全文保留（不截断），内嵌图片/扫描页全部交给多模态识别（按 concurrency 排队）。
  */
 async function processDocument(
     ctx: any,
@@ -105,6 +105,7 @@ async function processDocument(
     cwd: string,
     filePath: string,
     fileName: string,
+    /* 已废弃：不再限制图片数量（保留参数仅为调用方签名兼容）。 */
     limitImages?: number,
     onProgress?: (patch: { stage: string; detail: string; done: number; total: number }) => void,
 ): Promise<{ markdown: string; images: Array<Record<string, any>>; truncated: boolean; textError?: string }> {
@@ -155,8 +156,8 @@ async function processDocument(
         try {
             const fallback = await describePdfFallback(cfg, filePath)
             if (fallback.images.length > 0) {
-                const budget = imageBudget(cfg, limitImages)
-                const chosen = fallback.images.slice(0, budget)
+                /* 不设页数上限：扫描 PDF 全部页都渲染并交给多模态识别（按 cfg.concurrency 排队）。 */
+                const chosen = fallback.images
                 const limitPdf = createLimiter(cfg.concurrency || 1)
                 /* 并行识别完成顺序不定，必须按 index（=页码顺序）对齐收集后再拼装，保证扫描件页序不乱。 */
                 const pdfResults = new Array(chosen.length)
@@ -193,14 +194,13 @@ async function processDocument(
         }
     }
 
-    // 3) 提取并识别内嵌图片（单独保存到 uploads/images/，交给多模态模型）
+    // 3) 提取并识别内嵌图片（单独保存到 uploads/images/，交给多模态模型；不设数量上限）
     const limit = createLimiter(cfg.concurrency || 1)
-    const budget = imageBudget(cfg, limitImages)
     const candidates = assets.filter((asset: any) => {
         const mt = String(asset.mediaType || '').toLowerCase()
         return mt.startsWith('image/') && Buffer.isBuffer(asset.data) && asset.data.length > 0
     })
-    const chosen = candidates.slice(0, budget)
+    const chosen = candidates
     /* 保持文档内嵌图片原有顺序：并行识别后按索引对齐再拼装。 */
     const imageResults = new Array(chosen.length)
     await Promise.all(chosen.map(async (asset: any, index: number) => {
@@ -225,11 +225,10 @@ async function processDocument(
     }))
     for (const entry of imageResults) savedImages.push(entry)
 
-    // 4) 组装最终文本：Markdown（失败则说明原因）+ 内嵌图片识别结果
-    const maxChars = docChars(cfg)
+    // 4) 组装最终文本：Markdown 全文（不截断，交由大模型上下文长度自行处理）+ 内嵌图片识别结果
     let body = ''
     if (markdownRaw !== '') {
-        body = truncateLong(markdownRaw, maxChars).body
+        body = markdownRaw
     } else if (savedImages.length > 0) {
         body = '（该文档文本内容无法提取，已提取其中 ' + savedImages.length + ' 张图片并识别如下；文件绝对路径：' + filePath + '）'
     } else {
@@ -247,7 +246,7 @@ async function processDocument(
         }).join('\n')
         body += '\n\n【文档内嵌图片识别结果】\n' + imageSection
     }
-    return { markdown: body, images: savedImages, truncated: markdownRaw.length > maxChars, textError }
+    return { markdown: body, images: savedImages, truncated: false, textError }
 }
 
 export { renderPdfPagesWithPymupdf, describePdfFallback, processDocument }

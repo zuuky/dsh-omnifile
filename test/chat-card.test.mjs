@@ -23,7 +23,7 @@ test('CSS: 卡片全宽 + 展开限高滚动 + pre 强制换行', () => {
 
 /* ============ 2. 渲染：ParseBlock 单行 + 展开滚动容器 ============ */
 test('渲染：ParseBlock 单行展开（滚动容器包裹 pre）', async () => {
-    const b = bootClient({ fetch: () => Promise.resolve({ json: async () => ({ ok: true, limits: { maxFileBytes: 52428800, maxBatchImages: 20, progressPollMs: 40 }, parsedPath: 'C:/x/p.md' }) }) })
+    const b = bootClient({ fetch: () => Promise.resolve({ json: async () => ({ ok: true, limits: { maxFileBytes: 52428800, maxBatchFiles: 20, progressPollMs: 40 }, parsedPath: 'C:/x/p.md' }) }) })
     const file = { name: '报告', kind: 'doc', path: 'C:/x/p.md', sourcePath: 'C:/x/p.docx' }
     let loaded = 0
     const loadParsed = () => { loaded++; return Promise.resolve('# 报告内容') }

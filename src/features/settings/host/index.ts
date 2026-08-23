@@ -25,7 +25,8 @@ export function registerSettings(ctx: any, getConfig: () => Record<string, any>)
                     config: cfg,
                     limits: {
                         maxFileBytes: Math.max(1, Number(cfg.maxFileBytes) || MAX_SAVE_FALLBACK_BYTES),
-                        maxBatchImages: Math.max(1, Number(cfg.maxBatchImages) || 20),
+                        /* 新键 maxBatchFiles；旧 maxBatchImages 兼容兜底。 */
+                        maxBatchFiles: Math.max(1, Number(cfg.maxBatchFiles) > 0 ? Number(cfg.maxBatchFiles) : (Number(cfg.maxBatchImages) || 20)),
                         progressPollMs: Math.max(50, Number(cfg.progressPollMs) || 400),
                         listMaxFiles: Math.max(1, Number(cfg.listMaxFiles) || 2000),
                         listMaxDepth: Math.max(1, Number(cfg.listMaxDepth) || 12),

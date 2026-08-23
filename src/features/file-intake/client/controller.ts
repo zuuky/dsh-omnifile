@@ -5,6 +5,16 @@ import { SOURCE, KIND_IMAGE, KIND_DOC, KIND_TEXT, KIND_MEDIA, KIND_OTHER, MARKER
 import { DEFAULT_LIMITS, CANDIDATE_LIMIT } from './constants.js'
 import { id, humanBytes, messageOf, iconFor, isImageFile } from '../../../core/client/util.js'
 
+/** 输入框内 chip 的显示标签最大长度（字符）。DSH 会把引用的草稿文本写成 `@` + label，
+ *  超长文件名会整体塞进输入框导致溢出/焦点/换行体验差；这里缩短为带省略号的短名，
+ *  完整文件名仍保存在 record.name / clipboardText / dock chip / 卡片里。 */
+function chipLabel(name: string): string {
+    const s = String(name || '')
+    const max = 24
+    if (s.length <= max) return s
+    return s.slice(0, Math.max(1, max - 1)) + '…'
+}
+
 /** 客户端双端共用镜像（保持既有调用点形态）。 */
 const common = {
     SOURCE,
@@ -46,15 +56,19 @@ class OmnifileController {
     _parsedCache = new Map<string, Promise<string>>()
     /* 发送锁：sessionId -> 当前“等待解析完成后发送”周期的 signal；用于防重复发送。 */
     _sendSignal = new Map<string, AbortSignal>()
+    /* 客户端 /process 并发闸：限制同时进行的解析请求数，避免占满浏览器连接池，
+     * 导致「一次加很多文件时，后面文件的 /save 被前面长跑中的 /process 卡住而迟迟不显示」。 */
+    _processRunning = 0
+    _processWaiters: Array<() => void> = []
     /* 客户端限额从宿主 /api/omnifile/config 读取，避免与 settings 不同步。 */
-    limits: { maxFileBytes: number; maxBatchImages: number; progressPollMs: number } = Object.assign({}, DEFAULT_LIMITS)
+    limits: { maxFileBytes: number; maxBatchFiles: number; progressPollMs: number } = Object.assign({}, DEFAULT_LIMITS)
 
     constructor(ctx: any) {
         this.ctx = ctx
         this.loadLimits()
     }
 
-    /** 从宿主读取当前生效的客户端限额（文件大小/图片批量/轮询间隔），失败静默保留缺省值。 */
+    /** 从宿主读取当前生效的客户端限额（文件大小/单次文件批量/轮询间隔），失败静默保留缺省值。 */
     loadLimits(): void {
         const controller = this
         fetch('/api/omnifile/config')
@@ -67,12 +81,16 @@ class OmnifileController {
             .then(function (json: any) {
                 const limits = json && json.ok === true ? json.limits : null
                 if (limits === null) return
+                /* maxBatchFiles 是新键；旧 maxBatchImages 兼容兜底（取其一）。 */
+                const batch = Number(limits.maxBatchFiles) > 0
+                    ? Number(limits.maxBatchFiles)
+                    : (Number(limits.maxBatchImages) > 0 ? Number(limits.maxBatchImages) : 0)
                 const next: Record<string, number> = {}
-                const map: Record<string, string> = { maxFileBytes: 'maxFileBytes', maxBatchImages: 'maxBatchImages', progressPollMs: 'progressPollMs' }
-                Object.keys(map).forEach(function (key) {
-                    const value = Number(limits[map[key]])
-                    if (Number.isFinite(value) && value > 0) next[key] = key === 'progressPollMs' ? Math.max(50, value) : value
-                })
+                const fileBytes = Number(limits.maxFileBytes)
+                if (Number.isFinite(fileBytes) && fileBytes > 0) next.maxFileBytes = fileBytes
+                if (Number.isFinite(batch) && batch > 0) next.maxBatchFiles = batch
+                const poll = Number(limits.progressPollMs)
+                if (Number.isFinite(poll) && poll > 0) next.progressPollMs = Math.max(50, poll)
                 if (Object.keys(next).length > 0) controller.limits = Object.assign({}, controller.limits, next)
             })
     }
@@ -118,6 +136,57 @@ class OmnifileController {
         }
     }
 
+    /** 聚焦输入框文本域。选定/加入文件或图片后自动聚焦，便于立刻打字或继续选择。
+     *  通过 DSH composer 卡片内的 textarea 定位；多阶段延迟 + 短重试，规避 DSH 插入 chip 后的
+     *  一轮 React 重渲染 / @ 菜单关闭把焦点抢走的竞争。找不到可见 textarea 时静默忽略
+     * （PDF 预览页等无输入框场景）。 */
+    focusComposer(): void {
+        const self = this
+        try {
+            const candidates = function (): any[] {
+                if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return []
+                const list = Array.from(document.querySelectorAll('[data-composer-card] textarea'))
+                /* 优先可见且未禁用/非只读的输入框（同一文档可能存在多份 composer/预览）。 */
+                return list.filter(function (el: any) {
+                    return el && typeof el.focus === 'function'
+                        && !el.disabled && !el.readOnly
+                        && (typeof el.getClientRects !== 'function' || el.getClientRects().length > 0)
+                })
+            }
+            const doFocus = function (): boolean {
+                try {
+                    const list = candidates()
+                    if (list.length === 0) return false
+                    list[0].focus({ preventScroll: true })
+                    return true
+                } catch (e) {
+                    return false
+                }
+            }
+            const listIncludes = function (list: any[], el: any) {
+                for (const item of list) if (item === el) return true
+                return false
+            }
+            /* 首轮：当前 tick 结束后立即聚焦；若没找到/没生效，每 60ms 再补一轮（覆盖插入后重渲染）。
+             * 最多 4 次，避免与用户主动点击抢焦点。 */
+            let attempts = 0
+            const attemptCount = 4
+            const tryFocus = function () {
+                attempts += 1
+                const hadTarget = candidates().length > 0
+                const ok = doFocus()
+                /* 没找到目标 → 输入框还未就绪，继续等；找到但焦点没落在 textarea 上
+                 * （如被菜单/重渲染抢走）→ 也再补一轮。 */
+                const landed = typeof document !== 'undefined' && document.activeElement
+                    && listIncludes(candidates(), document.activeElement)
+                if ((!ok || !landed) && attempts < attemptCount && (hadTarget || attempts < 2)) {
+                    setTimeout(tryFocus, 60)
+                }
+            }
+            setTimeout(tryFocus, 0)
+        } catch (e) { /* ignore */ }
+    }
+
     async saveOne(sessionId: string, file: File): Promise<{ ok: boolean; error?: string; path?: string; kind?: string; size?: number }> {
         const cap = this.limits.maxFileBytes || DEFAULT_LIMITS.maxFileBytes
         if (file.size > cap) return { ok: false, error: '「' + file.name + '」超过 ' + Math.round(cap / 1024 / 1024) + 'MB，已跳过' }
@@ -154,7 +223,9 @@ class OmnifileController {
         const conversation = this.ctx.get('conversation')
         if (conversation === undefined || typeof conversation.createDraftImages !== 'function') return false
         try {
-            const attachments = conversation.createDraftImages(files.slice(0, this.limits.maxBatchImages || DEFAULT_LIMITS.maxBatchImages))
+            /* 数量上限已由 addFiles 统一按总文件数截断；此处只做防御性兜底。 */
+            const cap = Math.max(1, Number(this.limits.maxBatchFiles) || DEFAULT_LIMITS.maxBatchFiles)
+            const attachments = conversation.createDraftImages(files.slice(0, cap))
             if (attachments.length > 0) input.addImages(attachments.map(function (a: any) {
                 return a.id
             }))
@@ -179,21 +250,29 @@ class OmnifileController {
         const draft = String(snapshot.draft || '')
         let start = 0
         if (mine.length > 0) {
-            let last = -1
-            for (const o of mine) if (o.offset > last) last = o.offset
-            start = last + 1 /* 紧跟最后一个 chip 占位符（占 1 字符） */
+            /* DSH 在草稿里把引用占位写成 `@` + label（长度 = label.length + 1），不是 1 个 U+FFFC。
+             * 上一版用 offset+1（假定占 1 字符占位符）在多文件连插时会把新 chip 插进上一个 chip
+             * 的文本内部：DSH 的 reconcile 会因此删掉旧 chip，最终草稿里只剩「@…」+ 一堆裸文件名，
+             * 且只有幸存的那个引用会进 serialize → 其余文件解析了却发不出去。
+             * 正确位置 = 最后一个本插件 chip 的区间末尾（offset+length），再跳过其后已存在的空格。 */
+            let end = -1
+            for (const o of mine) {
+                const chipEnd = o.offset + (typeof o.length === 'number' && o.length > 0 ? o.length : 1)
+                if (chipEnd > end) end = chipEnd
+            }
+            start = end
             if (draft.charAt(start) === ' ') start += 1 /* 跳过已存在的分隔空格，避免双空格 */
         }
         return { start, draftRev: snapshot.draftRev }
     }
 
-    async addNonImage(sessionId: string, input: any, file: File): Promise<boolean> {
+    async addNonImage(sessionId: string, input: any, file: File): Promise<string | null> {
         const saved = await this.saveOne(sessionId, file)
         if (!saved.ok) {
             try {
                 input.notify('error', saved.error || '')
             } catch (e) { /* ignore */ }
-            return false
+            return null
         }
         const ref = id()
         const record: OmnifileRecord = {
@@ -207,24 +286,25 @@ class OmnifileController {
             error: undefined,
         }
         this.records.set(ref, record)
-        /* 占位符为可见文件 chip（label=文件名）：用户能看到附件位置，删除 chip 为显式的主动操作。
-         * 不能把 label 置空，否则 backdrop 隐藏 chip 后 textarea 里的 U+FFFC 原本体会裸露成"隐形占位"。
+        /* 占位符为可见文件 chip（label=文件名-缩短版）：用户能看到附件位置，删除 chip 为显式的主动操作。
+         * 不能把 label 置空，否则 backdrop 隐藏 chip 后 textarea 里的占位原本体会裸露成"隐形占位"。
+         * label 用 chipLabel 缩短（DSH 草稿会写入 `@`+label，长名会让输入框溢出/不换行），带文件图标
+         * （appearance:'file'）渲染成规范 chip；完整文件名在 record.name/clipboardText 里保留。
          * chip 始终插入输入区最前（正文之前）——即使输入框已有文字，文件 chip 也保持在最前面。 */
         const span = this.frontInsertSpan(input)
         const accepted = input.insertReference({
             source: common.SOURCE,
             ref: ref,
-            label: file.name,
+            label: chipLabel(file.name),
+            appearance: 'file',
             clipboardText: '[文件: ' + file.name + ']',
         }, { start: span.start, end: span.start, draftRev: span.draftRev })
         if (!accepted) {
             this.records.delete(ref)
-            return false
+            return null
         }
         this.changed()
-        /* 选中即解析：立即后台 /process（含多模态等耗时步骤），发送时 serialize 会 await 同一 promise。 */
-        this.startProcess(ref).catch(function () {})
-        return true
+        return ref
     }
 
     async addFiles(sessionId: string, files: File[]): Promise<void> {
@@ -232,17 +312,29 @@ class OmnifileController {
         const input = this.inputFor(sessionId)
         if (input === undefined) return
         const state = input.state.getSnapshot()
-        const images = files.filter(isImageFile)
+        /* 单次上传上限：maxBatchFiles 是「一次上传所有文件（图片也是文件）的总数」。
+         * 超上限时截断到上限并明确提示，而不是静默丢文件/让并发把后面的挤掉。 */
+        const maxBatch = Math.max(1, Number(this.limits.maxBatchFiles) || DEFAULT_LIMITS.maxBatchFiles)
+        const allowed = files.slice(0, maxBatch)
+        const dropped = files.length - allowed.length
+        const images = allowed.filter(isImageFile)
         /* 所有非图片文件（含未知格式）都走上传+解析；未知格式由 host 按文本读取，读不了会提示用户。 */
-        const docs = files.filter(function (file) {
+        const docs = allowed.filter(function (file) {
             return !isImageFile(file)
         })
         if (images.length > 0 && state.phase === 'plain') this.addNativeImages(sessionId, input, images)
         const failures: string[] = []
+        if (dropped > 0) {
+            failures.push('本次一次最多添加 ' + maxBatch + ' 个文件，已自动截断：后 ' + dropped + ' 个（共 ' + files.length + ' 个）未添加')
+        }
+        /* 第一遍：全部 chip 先插入（每个 /save 往返后立即入草稿），让所有文件一次性显示出来，
+         * 而不是等前面的解析完才放出后面的。 */
+        const refs: string[] = []
         for (const file of docs) {
             try {
-                const ok = await this.addNonImage(sessionId, input, file)
-                if (!ok) failures.push('「' + file.name + '」未添加')
+                const ref = await this.addNonImage(sessionId, input, file)
+                if (ref === null) failures.push('「' + file.name + '」未添加')
+                else refs.push(ref)
             } catch (error) {
                 failures.push('「' + file.name + '」添加失败：' + messageOf(error))
             }
@@ -252,6 +344,13 @@ class OmnifileController {
                 input.notify('error', failures.join('；'))
             } catch (e) { /* ignore */ }
         }
+        /* 第二遍：全部 chip 上屏后，再统一触发后台解析（客户端并发闸控制同时进行的 /process 数，
+         * 解析进度实时更新到 chip，不会占满连接阻塞后续显示）。 */
+        for (const ref of refs) {
+            this.startProcess(ref).catch(function () {})
+        }
+        /* 选完文件/图片后自动聚焦输入框，便于立刻打字或继续选择。 */
+        if (images.length > 0 || docs.length > 0) this.focusComposer()
     }
 
     /** 轮询宿主端处理进度，把实时阶段写入 chip 详情（多模态识别时用户能看到“识别图片 x/n”）。 */
@@ -292,6 +391,12 @@ class OmnifileController {
         if (record === undefined) throw new Error('文件已从草稿移除')
         if (record.path === undefined || record.path === '') throw new Error('文件尚未保存完成')
         if (record.status === 'done' && record._result !== undefined) return record._result
+        /* 上次解析失败（如多模态端点 401/超时）：清掉已 reject 的 promise，本次重试重新发起。
+         * 否则 serialize 每次都复用同一 rejected promise，用户改完配置也无法恢复。 */
+        if (record.status === 'error' && record._processPromise !== undefined) {
+            record._processPromise = undefined
+            record.error = undefined
+        }
         if (record._processPromise !== undefined) return record._processPromise
         record.status = 'processing'
         record._result = undefined
@@ -300,18 +405,23 @@ class OmnifileController {
         this.changed()
         const token = id()
         const stopPoll = this.pollProgress(token, signal, record)
+        const self = this
         const promise = (async function () {
             try {
-                const response = await fetch('/api/omnifile/process', {
-                    method: 'POST',
-                    headers: { 'content-type': 'application/json' },
-                    body: JSON.stringify({ sessionId: record.sessionId, path: record.path, name: record.name, kind: record.kind, token: token }),
-                    signal: signal || undefined,
+                /* 走客户端并发闸：最多 PROCESS_CONCURRENCY 个 /process 同时进行，
+                 * 避免占满浏览器连接池反过来卡住其它文件的 /save 与轮询。 */
+                const json = await self._processGate(async function () {
+                    const response = await fetch('/api/omnifile/process', {
+                        method: 'POST',
+                        headers: { 'content-type': 'application/json' },
+                        body: JSON.stringify({ sessionId: record.sessionId, path: record.path, name: record.name, kind: record.kind, token: token }),
+                        signal: signal || undefined,
+                    })
+                    return await response.json().catch(function () {
+                        return {}
+                    })
                 })
-                const json = await response.json().catch(function () {
-                    return {}
-                })
-                if (!json || json.ok !== true) throw new Error((json && json.error) || ('处理失败（HTTP ' + response.status + '）'))
+                if (!json || json.ok !== true) throw new Error((json && json.error) || ('处理失败（HTTP ' + (json && json.status) + '）'))
                 record.status = 'done'
                 record._result = json
                 if (typeof json.parsedPath === 'string' && json.parsedPath !== '') record.parsedPath = json.parsedPath
@@ -330,6 +440,28 @@ class OmnifileController {
         /* 后台预解析的 rejection 在此消化，避免 unhandledrejection；serialize 会显式 await 恢复错误。 */
         promise.catch(function () {})
         return promise
+    }
+
+    /* 客户端 /process 并发闸：满员时排队等待（先到先出），绝不拒绝任务。 */
+    _processGate(task: () => Promise<any>): Promise<any> {
+        const self = this
+        const PROCESS_CONCURRENCY = 3
+        const run = function (): Promise<any> {
+            self._processRunning += 1
+            return task().finally(function () {
+                self._processRunning -= 1
+                const next = self._processWaiters.shift()
+                if (next !== undefined) next()
+            })
+        }
+        if (self._processRunning >= PROCESS_CONCURRENCY) {
+            return new Promise(function (resolve) {
+                self._processWaiters.push(function () {
+                    run().then(resolve, resolve)
+                })
+            })
+        }
+        return run()
     }
 
     /** 清除输入区 composer 提示（如“请勿重复点击”），发送提交/周期结束后调用。 */
@@ -365,6 +497,35 @@ class OmnifileController {
                     self.clearNotice(sid)
                 })
             }
+            /* 成功路径：订阅输入状态，等所有 omnifile chip 占位符从草稿消失（消息真正提交、草稿清空）
+             * 即释放锁。用「无任何本插件 chip」而非「本 ref 消失」作条件：发送等待期内用户移除单个
+             * 文件不影响本次发送（其余 chip 仍在草稿），此时不能误释放；只有整条消息提交、草稿清空
+             * 才确认此发送周期结束。
+             * 旧实现用一次性 setTimeout(0) 检测草稿，但「草稿清空」发生在 serialize 返回之后（框架拿到
+             * 序列化标记才调 defaultSink 真正发送），检测太早 → 成功后锁永远残留，同一会话第二次上传
+             * 文件会被误判为「请勿重复点击」再也发不出去。订阅草稿变化在提交瞬间触发，无定时器无残留；
+             * abort 监听器仍负责取消/失败路径。 */
+            const input = this.inputFor(sid)
+            if (input !== undefined && input.state && typeof input.state.subscribe === 'function') {
+                const off = input.state.subscribe(function () {
+                    if (self._sendSignal.get(sid) !== signal) {
+                        off()
+                        return
+                    }
+                    let allGone = false
+                    try {
+                        const occs2 = input.state.getSnapshot()?.occurrences
+                        allGone = !(Array.isArray(occs2) && occs2.some(function (o: any) {
+                            return o && o.source === common.SOURCE
+                        }))
+                    } catch (e) { /* 读取失败时保留当前状态 */ }
+                    if (allGone) {
+                        off()
+                        if (self._sendSignal.get(sid) === signal) self._sendSignal.delete(sid)
+                        self.clearNotice(sid)
+                    }
+                })
+            }
         }
         /* 点发送时文件还在解析：标 awaitingSend → 对话区底部显示实时解析进度，chip 同步等待态。 */
         if (record.status !== 'done' && !record._waitNotified) {
@@ -378,18 +539,6 @@ class OmnifileController {
         } catch (error) {
             json = null
         }
-        /* 发送提交后 / 草稿清空时：释放发送锁，并清理由“请勿重复点击”类残留的 composer 提示。 */
-        setTimeout(function () {
-            if (self._sendSignal.get(sid) !== signal) return
-            const occs2 = typeof self.inputFor === 'function' ? self.inputFor(sid)?.state?.getSnapshot?.()?.occurrences : undefined
-            const mine = Array.isArray(occs2) && occs2.some(function (o: any) {
-                return o.source === common.SOURCE && o.ref === ref
-            })
-            if (!mine) {
-                self.clearNotice(sid)
-                self._sendSignal.delete(sid)
-            }
-        }, 0)
         /* 文件在本周期内被移除：仅丢弃其标记，不取消发送（其余文件/纯文本照发）。 */
         const occs = typeof this.inputFor === 'function' ? this.inputFor(sid)?.state?.getSnapshot?.()?.occurrences : undefined
         if (Array.isArray(occs) && !occs.some(function (o: any) {
@@ -468,11 +617,15 @@ class OmnifileController {
                 controller.changed()
                 /* 选中即解析：工作区文件已有真实路径，立即后台 /process，发送时 serialize 会 await。 */
                 controller.startProcess(ref).catch(function () {})
+                /* @ 菜单关闭后会丢焦点：选中后自动把焦点还给输入框，便于继续输入。 */
+                controller.focusComposer()
                 return {
                     insert: {
                         source: common.SOURCE,
                         ref: ref,
-                        label: record.name,
+                        /* chipLabel 缩短 + 文件图标：避免 DSH 草稿写入 `@`+超长完整文件名导致溢出/不换行 */
+                        label: chipLabel(record.name),
+                        appearance: 'file',
                         clipboardText: '[文件: ' + record.name + ']',
                     },
                 }

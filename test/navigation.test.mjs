@@ -157,6 +157,7 @@ function bootNav(userCount) {
         Set, Map, Array, Object, String, Number, Math, JSON, RegExp, Symbol, Error,
         Uint8Array, Buffer,
         requestAnimationFrame: (fn) => setTimeout(fn, 0),
+        cancelAnimationFrame: (id) => clearTimeout(id),
         setTimeout, clearTimeout,
         getComputedStyle: (el) => ({ overflowY: el._overflowY }),
         WheelEvent: class { constructor(type, init) { this.type = type; this.deltaY = (init && init.deltaY) || 0; this.bubbles = !!(init && init.bubbles); this.cancelable = !!(init && init.cancelable) } },

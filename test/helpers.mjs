@@ -61,14 +61,41 @@ function bootClient(overrides = {}) {
     load(entry) { const module = { exports: {} }; const exports = module.exports; Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' }); const req = (name) => name === 'react' ? react : { __dshModule: name }; const ret = entry.factory(req); window.__EX__ = ret ?? module.exports; return window.__EX__ },
   }
   const noopEl = () => ({ style: {}, dataset: {}, className: '', textContent: '', appendChild() {}, remove() {}, setAttribute() {}, getAttribute: () => null, removeChild() {} })
-  const document = { createElement: () => noopEl(), addEventListener() {}, removeEventListener() {}, querySelector: () => null, querySelectorAll: () => [], body: null, head: noopEl(), documentElement: { appendChild() {} }, createDocumentFragment: () => ({ appendChild() {} }), createTreeWalker: () => ({ nextNode: () => null }) }
+  /* composer textarea 桩：测试可改 overrides.composerTextarea 注入自定义 fake（记录 focus 调用）。
+   * 默认 fake 记录 focus 次数，并把 document.activeElement 指向自身以模拟聚焦成功。 */
+  const _sentinelActive = { tagName: 'SON-ACTIVE' }
+  const _defaultComposer = {
+    disabled: false,
+    readOnly: false,
+    getClientRects: () => [{}],
+    focus() { document.activeElement = this },
+  }
+  const composerTextarea = overrides.composerTextarea !== undefined
+    ? overrides.composerTextarea
+    : _defaultComposer
+  const document = {
+    activeElement: null,
+    createElement: () => noopEl(), addEventListener() {}, removeEventListener() {},
+    querySelector: (sel) => sel === '[data-composer-card] textarea' ? composerTextarea : null,
+    querySelectorAll: (sel) => sel === '[data-composer-card] textarea' ? [composerTextarea] : [],
+    body: null, head: noopEl(), documentElement: { appendChild() {} },
+    createDocumentFragment: () => ({ appendChild() {} }), createTreeWalker: () => ({ nextNode: () => null }),
+  }
   const MutationObserver = class { observe() {} disconnect() {} }
   let occurrences = []
   let noticeValue = null
+  /* 可订阅的状态快照 store：真实输入 state 是 createSnapshotStore（getSnapshot/subscribe/publish），
+   * 测试借此模拟「草稿提交 → chip 占位符消失 → 发送锁释放」的事件流。 */
+  const stateListeners = new Set()
+  let stateSeq = 0
+  function publishState() { stateSeq += 1; for (const fn of stateListeners) { try { fn() } catch (e) { /* ignore */ } } }
   const fakeInput = {
     notify() {},
     notices: { set: (v) => { noticeValue = v } },
-    state: { getSnapshot: () => ({ occurrences, phase: 'plain' }) },
+    state: {
+      getSnapshot: () => ({ occurrences, phase: 'plain' }),
+      subscribe: (fn) => { stateListeners.add(fn); return () => stateListeners.delete(fn) },
+    },
   }
   const registered = {}
   const slotsStub = { register(opts, Component) { registered[opts.name] = { opts, Component }; return {} }, inject(name, factory) { const c2 = { slots: slotsStub }; factory.call(c2) } }
@@ -85,6 +112,8 @@ function bootClient(overrides = {}) {
     elements,
     get occurrences() { return occurrences },
     set occurrences(v) { occurrences = v },
+    /** 模拟输入状态发布（草稿提交/占位符变化后调用，触发订阅的锁释放逻辑）。 */
+    publishState,
     get noticeValue() { return noticeValue },
     setNotice(v) { noticeValue = v },
     renderComp(fn, props) { currentComp = fn.name || 'Comp'; hookIdx = 0; const out = fn(props); currentComp = null; return out },

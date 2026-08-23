@@ -76,12 +76,13 @@ function OmnifileSettings(props: any): any {
     }
 
     /* 保存：写入的都是顶层标量（settingsScope.set 按单段路径写入），确保真正生效；
-     * 顺带清理历史遗留的旧 provider 点分键 / _auto，保证“不保存多份模型配置”。 */
+     * 顺带清理历史遗留的旧 provider 点分键 / _auto，保证“不保存多份模型配置”。
+     * 注：progressPollMs / describeCacheMax / topP / thinking / reasoningEffort /
+     * maxDocImages / docMaxChars / maxNameChars / enableVariants 固定使用默认值，不在设置页显示与保存。 */
     const commit = function () {
         const target = draft || base
-        const fields = ['providerRef', 'reasoningEffort', 'thinking', 'concurrency', 'temperature', 'topP', 'maxTokens',
-            'describeCacheMax', 'listMaxFiles', 'listMaxDepth', 'maxNameChars', 'maxBatchImages', 'progressPollMs',
-            'maxFileBytes', 'maxDocImages', 'docMaxChars', 'enableVariants', 'timeoutMs']
+        const fields = ['providerRef', 'describePrompt', 'concurrency', 'temperature', 'maxTokens',
+            'listMaxFiles', 'listMaxDepth', 'maxBatchFiles', 'maxFileBytes', 'timeoutMs']
         const writes: Array<[string, any]> = fields
             .filter(function (key) {
                 return target[key] !== undefined && target[key] !== null
@@ -119,9 +120,11 @@ function OmnifileSettings(props: any): any {
     })
 
     const field = function (label: string, control: any, hint?: string) {
-        const children = [React.createElement('span', { className: 'omnifile-cfg-label' }, label), control]
-        if (hint) children.push(React.createElement('span', { className: 'omnifile-cfg-hint' }, hint))
-        return React.createElement('div', { className: 'omnifile-cfg-group' }, children)
+        /* 说明放入浏览器 title 悬浮提示，正文只留「标签 + 输入框」，最大化列数与紧凑度。 */
+        return React.createElement('div', { className: 'omnifile-cfg-field' },
+            React.createElement('span', { className: 'omnifile-cfg-label', title: hint || label }, label),
+            control,
+        )
     }
     /* 通用数值输入：mb=true 以 MB 展示/落盘；integer=true 只保留正整数。 */
     const numberInput = function (key: string, fallback: number, opts: any) {
@@ -146,15 +149,14 @@ function OmnifileSettings(props: any): any {
         })
     }
     const numField = function (label: string, key: string, fallback: number, min: number, step: number, hint: string, mb?: boolean) {
-        return field(label, numberInput(key, fallback, { min: min, step: step, mb: mb }),
-            hint + (mb && (value[key] === undefined || value[key] === null) ? '（当前 ' + Math.round(fallback / (1024 * 1024)) + 'MB）' : ''))
+        return field(label, numberInput(key, fallback, { min: min, step: step, mb: mb }), hint)
     }
 
     return React.createElement('div', { className: 'omnifile-cfg' },
         /* 头部 */
         React.createElement('div', { className: 'omnifile-cfg-head' }, [
             React.createElement('h3', { className: 'omnifile-cfg-title' }, '多模态模型配置'),
-            React.createElement('p', { className: 'omnifile-cfg-desc' }, '用于识别用户添加的图片、文档内嵌图片，并为文本-only 主模型生成图像描述。只从「设置-模型」中选择一个已配置的多模态模型，不在此保存多份模型配置。'),
+            React.createElement('p', { className: 'omnifile-cfg-desc' }, '用于识别用户添加的图片、文档内嵌图片，并为文本-only 主模型生成图像描述。页面参数与「设置-模型」保持一致。'),
         ]),
         /* 从「设置-模型」选择（唯一配置来源） */
         React.createElement('div', { className: 'omnifile-cfg-group' }, [
@@ -169,81 +171,72 @@ function OmnifileSettings(props: any): any {
             }, [
                 React.createElement('option', { key: '', value: '', disabled: true }, catalog === null ? '正在读取已配置模型...' : '—— 请选择多模态模型 ——'),
                 (catalog || []).map(function (item: any) {
-                    /* 标注图片能力：🖼 支持图片 / 📝 纯文本（不支持识图） */
                     const badge = item.image === true ? '🖼' : '📝'
                     return React.createElement('option', { key: item.ref, value: item.ref },
-                        badge + ' ' + String(item.displayName || item.modelId) + ' · ' + item.modelName + ' (' + item.modelId + ')'
-                        + (item.image === true ? '' : ' · 无图片输入'))
+                        badge + ' ' + String(item.displayName || item.modelId) + ' · ' + item.modelName + (item.image === true ? '' : ' · 无图片'))
                 }),
             ]),
             activeItem
                 ? React.createElement('div', {
                     className: 'omnifile-cfg-tag',
                     'data-image': activeItem.image === true ? 'yes' : 'no',
-                    title: (activeItem.modalities || []).join(', '),
+                    title: (activeItem.modalities || []).join(', ') || activeItem.baseURL || '',
                 }, [
                     React.createElement('b', { key: 'b' }, (activeItem.image === true ? '🖼 ' : '📝 ') + (activeItem.displayName || activeItem.modelId)),
-                    React.createElement('span', { key: 'c' }, activeItem.modelName + '（' + activeItem.modelId + '） · ' + (activeItem.baseURL || '默认端点')),
+                    React.createElement('span', { key: 'c' }, activeItem.modelName + ' · ' + (activeItem.baseURL || '默认端点')),
                 ])
-                : React.createElement('span', { className: 'omnifile-cfg-hint' }, '选择后将保存为该模型的唯一引用（providerRef），实际地址/密钥都来自「设置-模型」。'),
+                : React.createElement('span', { className: 'omnifile-cfg-hint' }, '保存后记为唯一引用 providerRef；端点/密钥来自「设置-模型」。'),
             activeItem && activeItem.image !== true
-                ? React.createElement('div', { className: 'omnifile-cfg-hint' }, '⚠ 该模型不支持图片输入（仅文本）。若用作多模态识图，识图请求会失败；请优先选择带 🖼 标注的支持图片的模型。')
+                ? React.createElement('div', { className: 'omnifile-cfg-hint' }, '⚠ 该模型不支持图片输入，识图会失败；请选 🖼 标注的模型。')
                 : null,
             catalogError && React.createElement('div', { className: 'omnifile-cfg-error' }, '⚠ ' + catalogError),
             catalog !== null && catalog.length === 0 && !catalogError
                 ? React.createElement('div', { className: 'omnifile-cfg-empty' }, [
-                    React.createElement('p', { key: '1' }, '当前没有可用的模型列表。请先到「设置-模型」里配置至少一个提供商/模型（支持图片输入的模型会带 🖼 标注）。'),
+                    React.createElement('p', { key: '1' }, '暂无可选模型。请先到「设置-模型」配置至少一个支持图片输入的模型（🖼 标注）。'),
                     React.createElement('div', { key: '2', className: 'omnifile-cfg-actions' },
                         React.createElement('button', { type: 'button', className: 'omnifile-cfg-btn', onClick: goToModels }, '前往「设置-模型」配置'),
                     ),
                 ])
                 : React.createElement('div', { className: 'omnifile-cfg-actions' }, [
                     React.createElement('button', { type: 'button', className: 'omnifile-cfg-btn omnifile-cfg-btn-ghost', onClick: loadCatalog }, '刷新列表'),
-                    React.createElement('button', { type: 'button', className: 'omnifile-cfg-btn-link', onClick: goToModels }, '在「设置-模型」中管理模型 →'),
+                    React.createElement('button', { type: 'button', className: 'omnifile-cfg-btn-link', onClick: goToModels }, '管理模型 →'),
                 ]),
-            jumpHint && React.createElement('div', { className: 'omnifile-cfg-hint' }, '当前 DSH 版本未开放从插件小节直接跳转的接口；请点击设置面板左侧导航中的「模型」标签页。'),
+            jumpHint && React.createElement('div', { className: 'omnifile-cfg-hint' }, '请手动点击设置面板左侧导航中的「模型」标签页。'),
         ]),
         React.createElement('hr', { className: 'omnifile-cfg-divider' }),
-        /* 常规模型参数 */
+        /* 识图调用参数（紧凑多列；top_p / thinking / reasoningEffort / enableVariants 固定默认值，不在设置页显示） */
         React.createElement('div', { className: 'omnifile-cfg-grid' }, [
-            field('采样温度 temperature（0–2）', numberInput('temperature', 0.7, { min: 0, max: 2, step: 0.1 }), '数值越低越确定，默认 0.7'),
-            field('top_p（0–1）', numberInput('topP', 1, { min: 0, max: 1, step: 0.05 }), 'nucleus 采样，默认 1'),
-            field('最大输出 token', numberInput('maxTokens', 8192, { min: 1, step: 128, integer: true }), '默认 8192'),
-            field('多模态并发数', numberInput('concurrency', 1, { min: 1, max: 16, step: 1, integer: true }), '同时识别多张图的任务数'),
+            field('并发数', numberInput('concurrency', 1, { min: 1, max: 16, step: 1, integer: true }), '同时识别图片的任务数；超过的自动排队等待，不拒绝'),
+            field('温度', numberInput('temperature', 0.7, { min: 0, max: 2, step: 0.1 }), '采样温度 temperature（0-2，默认 0.7）'),
+            field('最大 token', numberInput('maxTokens', 8192, { min: 1, step: 128, integer: true }), '单次识图输出最大 token 数（默认 8192）'),
+            field('超时 ms', numberInput('timeoutMs', 60000, { min: 1000, step: 1000, integer: true }), '单次多模态调用超时毫秒数（默认 60000）'),
         ]),
         React.createElement('hr', { className: 'omnifile-cfg-divider' }),
-        /* 限制参数（可在设置界面配置） */
-        React.createElement('div', { className: 'omnifile-cfg-group' }, [
-            React.createElement('span', { className: 'omnifile-cfg-label' }, '上限与限制参数'),
-            React.createElement('div', { className: 'omnifile-cfg-grid' }, [
-                numField('单文件大小（MB）', 'maxFileBytes', 50 * 1024 * 1024, 1, 1, '单个上传文件大小上限', true),
-                numField('单文档最多识别图片数', 'maxDocImages', 8, 1, 1, '文档内嵌图片/扫描页交给多模态识别的数量上限'),
-                numField('文档字符保留上限', 'docMaxChars', 120000, 1000, 1000, '文档转 Markdown 后保留的最大字符数，超出截断'),
-                numField('识图缓存条数', 'describeCacheMax', 300, 16, 1, '同一图片描述结果的 LRU 缓存条数'),
-                numField('@ 文件选择器最大文件数', 'listMaxFiles', 2000, 1, 100, '递归列出工作区文件的上限'),
-                numField('@ 文件选择器最大深度', 'listMaxDepth', 12, 1, 1, '递归遍历最大深度'),
-                numField('文件名最大长度（字符）', 'maxNameChars', 120, 8, 1, '文件名清洗后的最大长度'),
-                numField('单次图片批量上限', 'maxBatchImages', 20, 1, 1, '一次粘贴/拖拽最多放入原生附件的图片数'),
-                numField('进度轮询间隔（毫秒）', 'progressPollMs', 400, 50, 50, '解析进度轮询间隔'),
-            ]),
-            React.createElement('span', { className: 'omnifile-cfg-hint' }, '修改后点击「保存配置」生效；宿主侧（文件大小/文档截断/@ 列表等）需重启后完全生效，客户端侧（图片批量/轮询间隔）由设置保存后即时生效。'),
+        /* 上限参数（紧凑多列；describeCacheMax / progressPollMs / maxDocImages / docMaxChars / maxNameChars 固定默认值，
+         * 文档图/文档字符不设限制由代码处理，文件名固定 120，均不在设置页显示） */
+        React.createElement('div', { className: 'omnifile-cfg-grid' }, [
+            numField('单文件 MB', 'maxFileBytes', 50 * 1024 * 1024, 1, 1, '单个上传文件大小上限（MB）', true),
+            numField('@ 列表文件数', 'listMaxFiles', 2000, 1, 100, '@ 文件选择器最多列出的工作区文件数'),
+            numField('@ 深度', 'listMaxDepth', 12, 1, 1, '@ 文件选择器递归遍历最大深度'),
+            numField('单次上传文件数', 'maxBatchFiles', 20, 1, 1, '一次拖拽/粘贴/多选加入的文件总数上限（图片也是文件）'),
         ]),
+        /* 识图提示词（整行） */
         React.createElement('div', { className: 'omnifile-cfg-group' }, [
-            React.createElement('label', { className: 'omnifile-cfg-check' },
-                React.createElement('input', {
-                    type: 'checkbox',
-                    checked: value.thinking === true,
-                    onChange: function (e: any) {
-                        update(['thinking'], e.target.checked)
-                    },
-                }),
-                '启用思考模式（默认禁止；开启时发送 reasoning_effort）',
-            ),
+            React.createElement('span', { className: 'omnifile-cfg-label', title: '发送给多模态模型识图时的固定提问（可含 \n 换行）' }, '识图提示词'),
+            React.createElement('textarea', {
+                className: 'omnifile-cfg-text',
+                rows: 2,
+                value: typeof value.describePrompt === 'string' ? value.describePrompt : '',
+                onChange: function (e: any) {
+                    update(['describePrompt'], e.target.value)
+                },
+            }),
         ]),
         /* 底部操作 */
         React.createElement('div', { className: 'omnifile-cfg-actions' }, [
             React.createElement('button', { type: 'button', className: 'omnifile-cfg-btn', onClick: commit }, '保存配置'),
             savedTick > 0 && React.createElement('span', { key: 'saved', className: 'omnifile-cfg-saved' }, '✓ 已保存'),
+            React.createElement('span', { className: 'omnifile-cfg-hint' }, '保存后：客户端项即时生效；宿主项（大小/截断/列表等）重启后完全生效。'),
         ]),
     )
 }
