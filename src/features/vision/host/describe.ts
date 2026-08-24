@@ -7,6 +7,7 @@ import { DEFAULT_DESCRIBE_PROMPT, DESCRIBE_SYSTEM, describeCacheLimit } from '..
 import { mimeFor } from '../../../core/host/extensions.js'
 import { resolveApiKey } from '../../../core/host/http.js'
 import { resolveConfiguredProvider } from './models.js'
+import { logger } from '../../../core/host/logger.js'
 
 /* ═══════════════════════════════════════════════════════════════════
  * 多模态识别缓存：同一张图片（按内容哈希识别）+ 同一提示词 + 同一端点
@@ -126,6 +127,7 @@ async function describeImage(ctx: any, cfg: Record<string, any>, imagePath: stri
     const apiKey = await resolveApiKey(ctx, provider.credential)
     const baseUrl = String(provider.baseUrl || '').replace(/\/+$/, '')
     const endpoint = baseUrl + '/chat/completions'
+    logger.debug('describeImage call', { image: imagePath, endpoint, model: provider.model, hasKey: apiKey !== '', promptLen: prompt.length })
     /* 诊断上下文：端点 + 模型 + 凭据状态，失败信息里带上，用户不再只看到光秃秃的 401/报错。 */
     const ctxParts = ['端点：' + endpoint, '模型：' + provider.model]
     if (provider.credential !== '' && provider.credential !== undefined) ctxParts.push('凭据：' + provider.credential)
@@ -168,6 +170,7 @@ async function describeImage(ctx: any, cfg: Record<string, any>, imagePath: stri
         })
         if (!response.ok) {
             const detail = (await response.text().catch(() => '')).slice(0, 500)
+            logger.warn('describeImage HTTP ' + response.status, { image: imagePath, endpoint, detail })
             /* 401 且未解析到 Key：这是最常见的「无法解析图片/文档」原因，给出可操作的排查提示。 */
             if (response.status === 401 && apiKey === '') {
                 throw new Error('多模态模型请求失败 HTTP 401，且未解析到 API Key（请检查「设置-模型」所选多模态模型的凭据是否配置有效）'
@@ -179,6 +182,7 @@ async function describeImage(ctx: any, cfg: Record<string, any>, imagePath: stri
         const contentValue = json?.choices?.[0]?.message?.content
         const text = Array.isArray(contentValue) ? contentValue.map((part: any) => part?.text ?? '').join('') : contentValue
         const trimmed = String(text ?? '').trim()
+        logger.debug('describeImage ok', { image: imagePath, len: trimmed.length })
         if (trimmed === '') throw new Error('多模态模型返回空内容')
         return trimmed
     } finally {
@@ -199,10 +203,15 @@ async function describeImageCached(ctx: any, cfg: Record<string, any>, imagePath
     const hash = await imageHash(imagePath)
     const key = hash === null ? imagePath : hash + '|' + finalPrompt + '|' + baseUrl + '|' + model
     const cached = describeCacheGet(key)
-    if (cached !== undefined) return cached
+    if (cached !== undefined) {
+        logger.debug('describe cache HIT', { image: imagePath, hash: hash ? hash.slice(0, 8) : null })
+        return cached
+    }
+    logger.debug('describe cache MISS -> describe', { image: imagePath, hash: hash ? hash.slice(0, 8) : null, model, baseUrl })
     /* 全局排队：并发满员时等待前面任务释放，而不是并发堆满被端点/连接拒绝。 */
     const text = await withDescribeConcurrency(cfg, () => describeImage(ctx, cfg, imagePath, finalPrompt))
     describeCacheSet(key, text)
+    logger.debug('describe cached', { image: imagePath, len: text.length })
     return text
 }
 

@@ -55,6 +55,30 @@ omnifile:
 
 其余参数（采样 top_p、思考模式、文件名长度、文档内嵌图/字符限制等）固定使用合理默认值，无需配置。
 
+### 日志与排障（Linux 上报问题时先看这里）
+
+插件内置 **4 级日志**（`debug` / `info` / `warn` / `error`），统一前缀 `[dsh-omnifile]`，可在「设置 → DshOmniFile → 日志级别」选择，也可以直接写进 `settings.yaml`：
+
+```yaml
+omnifile:
+  logLevel: debug        # debug / info / warn（默认）/ error
+  pdfScan: auto          # auto / force —— 扫描件与图文混排 PDF 的处理策略
+```
+
+- `pdfScan`：`auto`（默认）只在 anydoc 提取不到文本时才把 PDF 逐页渲染为图片识别；**扫描页 + 文字混排**的 PDF 里 anydoc 若能抽到部分文字，`auto` 不会触发逐页渲染，图片页会丢失——这类文件请改用 `force`（任何 PDF 都逐页渲染识别，成本较高）。
+- 日志出处（双份，便于定位）：
+  - **宿主端**：每条日志同时镜像到 DSH 宿主 `ctx.logger` 和 `console.error`。DSH 会把 `ctx.logger` 持久化到
+    `<userData>/logs/dsh-YYYY-MM-DD.log`（全量）与 `dsh-YYYY-MM-DD.error.log`（warn/error），
+    `userData` 即 Electron `app.getPath('userData')`：Windows 为 `%APPDATA%\DSH Desktop`，
+    Linux 为 `~/.config/DSH Desktop`（以实际安装为准，可在设置里或 SDK `app.getPath('userData')` 查到）。
+    `console.error` 同时输出到宿主进程 stderr（终端启动时可见）。
+  - **浏览器端**：网页 DevTools Console（F12），前缀 `[dsh-omnifile]`。
+- 宿主日志级别同时受环境变量控制（优先级最高）：`DSH_OMNIFILE_LOG_LEVEL=debug` 启动 DSH 即可，
+  且该 env 会经 `/api/omnifile/config` 的 `effectiveLogLevel` 同步到浏览器端，**设置没保存也能开 debug**。
+- 排障端点：浏览器/curl 访问 `http://127.0.0.1:<port>/api/omnifile/settings-raw` 可回读**宿主持久化里**
+  本插件命名空间的原始值，对照设置页就能确认「保存到底落盘没有」；设置保存路径本身会打印每次
+  `set/unset` 的结果、scope 的 status/writable/mode/revision，超时/拒绝原因一目了然。
+
 ## 使用
 
 1. 通过 **拖拽 / 粘贴 / 点击上传按钮 / `@` 选文件** 把文件加入输入框：输入框出现文件 chip（可一次选多个，图片走 DSH 原生附件），并自动聚焦输入框，可直接打字或继续添加。

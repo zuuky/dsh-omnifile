@@ -6,6 +6,7 @@ import { NAMESPACE } from '../../../core/index.js'
 import { installStyles } from '../../../core/client/styles.js'
 import { OmnifileSettings } from './components.js'
 import { css } from './styles.js'
+import { logger } from '../../../core/client/logger.js'
 
 /** 本功能块样式（由组合根统一注入）。 */
 export { css }
@@ -26,8 +27,14 @@ function installSettings(ctx: any): void {
                 let scope: any
                 try {
                     const binder = ctx.get('settingsScope')
-                    if (binder && typeof binder.bind === 'function') scope = binder.bind({ namespace: NAMESPACE })
+                    if (binder && typeof binder.bind === 'function') {
+                        scope = binder.bind({ namespace: NAMESPACE })
+                        logger.debug('settings scope bound: ' + NAMESPACE)
+                    } else {
+                        logger.warn('settingsScope 服务不可用（bind 缺失/未注入），设置面板将显示不可用提示')
+                    }
                 } catch (e) {
+                    logger.error('settings scope bind failed', { error: (e && e.message) ? e.message : String(e) })
                     scope = undefined
                 }
                 return { scope: scope }

@@ -25,6 +25,8 @@ export const MAX_REQUEST_BODY_BYTES = 8 * 1024 * 1024
 export const BASE64_INFLATE = 4 / 3
 /** /save 兜底的单文件上限（Config.maxFileBytes 缺省时使用）。 */
 export const MAX_SAVE_FALLBACK_BYTES = 50 * 1024 * 1024
+/** PDF 扫描页兜底模式的合法取值（印刷文本 PDF 切到 force 会把所有页都渲染识别，成本显著升高）。 */
+export const PDF_SCAN_MODES = ['auto', 'force'] as const
 
 /** 文件名清洗后的默认最大长度（sanitizeName 截断用，apply 时按 cfg.maxNameChars 覆盖）。 */
 let maxNameChars = 120
@@ -75,6 +77,9 @@ export const Config = z.object({
     maxBatchFiles: z.number().default(20).description('单次上传文件总数上限（图片也是文件；默认 20）'),
     maxBatchImages: z.number().default(0).description('已废弃，改用 maxBatchFiles；0=未设置（保留兼容旧配置）'),
     progressPollMs: z.number().default(400).description('解析进度轮询间隔，毫秒（客户端，默认 400）'),
+    /* 日志与 PDF 扫描页兜底策略（可在设置界面配置，live 生效）。 */
+    logLevel: z.string().default('warn').description('日志级别：debug/info/warn/error（debug 最详细，便于 Linux 排障）'),
+    pdfScan: z.string().default('auto').description('PDF 扫描页兜底：auto=仅当提取不到文本时逐页渲染识别；force=无论是否有文本都逐页渲染识别（适合扫描件与图文混排文档，成本较高）'),
 })
 
 /** 文档 Markdown 保留字符上限（cfg.docMaxChars 缺省 120000）。 */

@@ -10,7 +10,7 @@ import { basename } from 'node:path'
 import { messageOf } from '../../../core/index.js'
 import { fileKind } from '../../../core/host/extensions.js'
 import { readJsonBody, writeJson } from '../../../core/host/http.js'
-import { debugLog } from '../../../core/host/logger.js'
+import { logger } from '../../../core/host/logger.js'
 import { assertWorkspacePath, sessionCwd, writeParsedMarkdown } from '../../../core/host/paths.js'
 import { clearProgress, progressStore, setProgress } from '../../../core/host/progress.js'
 import { describeImageCached } from '../../vision/host/describe.js'
@@ -38,6 +38,7 @@ export function registerFileParsing(ctx: any, getConfig: () => Record<string, an
                 const kind = typeof body.kind === 'string' && body.kind !== '' ? body.kind : fileKind(target)
                 /* 原始文件名（上传时用用户原名；@ 选中时用源文件 basename），决定解析 md 的落盘名 {源文件名}.md */
                 const srcName = typeof body.name === 'string' && body.name !== '' ? body.name : basename(target)
+                logger.info('process request', { kind, path: target, name: srcName, sessionId, hasToken: token !== '' })
                 if (kind === 'image') {
                     setProgress(token, { stage: 'image', detail: '正在调用多模态模型识别图片...', done: 0, total: 1 })
                     const text = await describeImageCached(ctx, cfg, target, undefined)
@@ -79,6 +80,7 @@ export function registerFileParsing(ctx: any, getConfig: () => Record<string, an
                     })
                 }
             } catch (error) {
+                logger.error('process failed', { error: messageOf(error) })
                 return writeJson(res, 500, { ok: false, error: messageOf(error) || '解析失败' })
             } finally {
                 clearProgress(token)

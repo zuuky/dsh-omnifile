@@ -15,8 +15,10 @@ import { installChatCard } from '../features/chat-card/client/index.js'
 import { installNavigation } from '../features/navigation/client/index.js'
 import { installSettings } from '../features/settings/client/index.js'
 import { OmnifileController, common } from '../features/file-intake/client/controller.js'
+import { logger } from '../core/client/logger.js'
 
 export function apply(ctx: any): void {
+    logger.debug('client apply: install omnifile features')
     const controller = new OmnifileController(ctx)
     /* 各功能块自持样式：install 内部调用 core/client 的 installStyles 注入独立 <style>。 */
     installFileIntake(ctx, controller)

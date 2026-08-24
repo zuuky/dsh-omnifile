@@ -13,7 +13,7 @@ import { messageOf } from '../../../core/index.js'
 import { BASE64_INFLATE, MAX_SAVE_FALLBACK_BYTES } from '../../../core/host/config.js'
 import { fileKind, mimeFor } from '../../../core/host/extensions.js'
 import { readJsonBody, writeJson } from '../../../core/host/http.js'
-import { debugLog } from '../../../core/host/logger.js'
+import { logger } from '../../../core/host/logger.js'
 import { sanitizeName, sessionCwd, uploadsDir } from '../../../core/host/paths.js'
 import { walkWorkspaceFiles } from './workspace.js'
 
@@ -61,6 +61,7 @@ export function registerFileIntake(ctx: any, getConfig: () => Record<string, any
                 await fs.mkdir(dir, { recursive: true })
                 const path = join(dir, fileName)
                 await fs.writeFile(path, bytes)
+                logger.info('save ok', { name, kind: fileKind(name), path, size: bytes.length })
                 return writeJson(res, 200, {
                     ok: true,
                     path,
@@ -70,7 +71,7 @@ export function registerFileIntake(ctx: any, getConfig: () => Record<string, any
                     kind: fileKind(name),
                 })
             } catch (error) {
-                debugLog('save failed:', error)
+                logger.error('save failed', { error: messageOf(error) })
                 return writeJson(res, 500, { ok: false, error: '保存失败：' + messageOf(error) })
             }
         },

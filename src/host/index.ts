@@ -9,7 +9,7 @@
  */
 import { NAMESPACE, messageOf } from '../core/index.js'
 import { Config, syncRunLimits } from '../core/host/config.js'
-import { LOG_PREFIX } from '../core/host/logger.js'
+import { LOG_PREFIX, bindHostLogger, getLogLevel, logger, syncLogLevel, unbindHostLogger } from '../core/host/logger.js'
 import { registerFileIntake } from '../features/file-intake/host/index.js'
 import { registerFileParsing } from '../features/file-parsing/host/index.js'
 import { registerVision } from '../features/vision/host/index.js'
@@ -40,13 +40,15 @@ export function apply(ctx: any, config: Record<string, any> = {}): () => void {
     }
     const getConfig = (): Record<string, any> => {
         const stored = loadConfig(ctx)
-        if (Object.keys(stored).length > 0) {
-            return { ...forced, ...stored }
-        }
-        return forced
+        /* 每次读取都同步日志级别：设置里改 logLevel 后立即生效（live）。 */
+        const effective = Object.keys(stored).length > 0 ? { ...forced, ...stored } : forced
+        try { syncLogLevel(effective) } catch { /* 忽略 */ }
+        return effective
     }
     /* 把可配置上限同步到模块级可变常量（sanitizeName 与识图缓存宽度在配置变更后即时生效）。 */
     syncRunLimits(getConfig())
+    bindHostLogger(ctx)
+    logger.info('host loaded: namespace=' + NAMESPACE + ' logLevel=' + (getLogLevel() || 'warn'))
 
     let disposeVariants = () => {
     }
@@ -64,8 +66,11 @@ export function apply(ctx: any, config: Record<string, any> = {}): () => void {
     registerTool(ctx, getConfig)
     registerChatCard(ctx, getConfig)
     registerSettings(ctx, getConfig)
+    logger.debug('host apply complete')
 
     return () => {
         disposeVariants()
+        unbindHostLogger()
+        logger.debug('host disposed')
     }
 }

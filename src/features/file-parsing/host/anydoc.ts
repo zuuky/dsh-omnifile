@@ -11,13 +11,21 @@ import { DEFAULT_DESCRIBE_PROMPT } from '../../../core/host/config.js'
 import { extnameOfMedia, describeImageCached } from '../../vision/host/describe.js'
 import { sanitizeName, uploadsImagesDir } from '../../../core/host/paths.js'
 import { createLimiter } from '../../../core/host/limiter.js'
-import { debugLog } from '../../../core/host/logger.js'
+import { logger } from '../../../core/host/logger.js'
 
 /* ═══════════════════════════════════════════════════════════════════
  * 纯扫描/纯图片 PDF 兜底：anydoc 转不出文本时，用 Python(PyMuPDF) 把每页
  * 渲染为 PNG，交给多模态模型逐页识别（纯 JS 提取器已弃用，PyMuPDF 为唯一兜底）。
  * ═══════════════════════════════════════════════════════════════════ */
-/** 用 Python(PyMuPDF) 把 PDF 每页渲染为 PNG——当 anydoc 转不出文本时的兜底。 */
+/** 可用 Python 可执行名（Linux 常只有 python3，Windows 常只有 python）。 */
+const PYTHON_CANDIDATES = process.platform === 'win32' ? ['python', 'python3'] : ['python3', 'python']
+
+/**
+ * 用 Python(PyMuPDF) 把 PDF 每页渲染为 PNG——当 anydoc 转不出文本（pdfScan=auto）
+ * 或强制逐页渲染（pdfScan=force）时的兜底。
+ * 旧实现只 spawn 'python'：Linux 常见只有 python3，spawn 直接 ENOENT → 一张都渲染不出，
+ * 表现为「扫描件一个图都没有/只有第一个」。这里按平台依次尝试 python/python3 并记录实际使用。
+ */
 async function renderPdfPagesWithPymupdf(filePath: string): Promise<Array<{ data: Buffer; mediaType: string; page: number }>> {
     const script = [
         'import sys',
@@ -37,46 +45,82 @@ async function renderPdfPagesWithPymupdf(filePath: string): Promise<Array<{ data
         '    sys.stdout.buffer.flush()',
         'sys.stdout.buffer.flush()',
     ].join('\n')
-    let output: string | Buffer = ''
-    let meta = ''
-    await new Promise<void>((resolveRun, rejectRun) => {
-        const child = spawn('python', ['-c', script, filePath], { stdio: ['ignore', 'pipe', 'pipe'] })
-        const outBuf: Buffer[] = []
-        child.stdout.on('data', (chunk: Buffer) => {
-            outBuf.push(chunk)
-        })
-        child.stderr.on('data', (chunk: Buffer) => {
-            meta += chunk.toString('utf8')
-        })
-        child.on('error', rejectRun)
-        child.on('close', () => {
-            output = Buffer.concat(outBuf)
-            resolveRun()
-        })
-    })
-    if (meta.includes('__PYMUPDF_MISSING__')) throw new Error('pymupdf 未安装')
-    const pages: Array<{ data: Buffer; mediaType: string; page: number }> = []
-    const body = Buffer.from(output)
-    // 解析 "PDFIMG:" 分隔
-    const marker = 'PDFIMG:'
-    const markerBuf = Buffer.from(marker, 'latin1')
-    let idx = 0
-    while (idx < body.length) {
-        const pos = body.indexOf(markerBuf, idx)
-        if (pos < 0) break
-        const start = pos + markerBuf.length
-        const next = body.indexOf(markerBuf, start)
-        const end = next < 0 ? body.length : next
-        const png = body.subarray(start, end)
-        if (png.length > 0) pages.push({ data: Buffer.from(png), mediaType: 'image/png', page: pages.length + 1 })
-        idx = end
+
+    /* 逐个尝试候选解释器；全部失败时汇总最后一个错误。 */
+    let lastError: unknown = undefined
+    for (const bin of PYTHON_CANDIDATES) {
+        const output: Array<Buffer> = []
+        let meta = ''
+        let spawnFailed: unknown = undefined
+        try {
+            await new Promise<void>((resolveRun, rejectRun) => {
+                const child = spawn(bin, ['-c', script, filePath], { stdio: ['ignore', 'pipe', 'pipe'] })
+                child.stdout.on('data', (chunk: Buffer) => {
+                    output.push(chunk)
+                })
+                child.stderr.on('data', (chunk: Buffer) => {
+                    meta += chunk.toString('utf8')
+                })
+                child.on('error', (err: Error) => {
+                    spawnFailed = err
+                    rejectRun(err)
+                })
+                child.on('close', (code) => {
+                    if (code !== 0 && spawnFailed === undefined && !meta.includes('__PYMUPDF_MISSING__')) {
+                        /* 非零退出但没 spawn 失败：把退出码与 stderr 尾部汇总进错误。 */
+                        const tail = meta.slice(-300).trim()
+                        rejectRun(new Error(bin + ' 退出码 ' + code + (tail !== '' ? '：' + tail : '')))
+                        return
+                    }
+                    resolveRun()
+                })
+            })
+        } catch (error) {
+            lastError = error
+            logger.warn('pymupdf spawn failed with ' + bin + ': ' + messageOf(error) + '（尝试下一个解释器）')
+            continue
+        }
+        if (meta.includes('__PYMUPDF_MISSING__')) {
+            lastError = new Error('pymupdf 未安装')
+            logger.warn('pymupdf not installed under ' + bin + '（尝试下一个解释器）')
+            continue
+        }
+        const outputBuf = Buffer.concat(output)
+        const marker = 'PDFIMG:'
+        const markerBuf = Buffer.from(marker, 'latin1')
+        const pages: Array<{ data: Buffer; mediaType: string; page: number }> = []
+        let idx = 0
+        while (idx < outputBuf.length) {
+            const pos = outputBuf.indexOf(markerBuf, idx)
+            if (pos < 0) break
+            const start = pos + markerBuf.length
+            const next = outputBuf.indexOf(markerBuf, start)
+            const end = next < 0 ? outputBuf.length : next
+            const png = outputBuf.subarray(start, end)
+            if (png.length > 0) pages.push({ data: Buffer.from(png), mediaType: 'image/png', page: pages.length + 1 })
+            idx = end
+        }
+        logger.info('pymupdf render OK: python=' + bin + ' pages=' + pages.length + ' file=' + basename(filePath))
+        if (pages.length === 0) {
+            lastError = new Error(bin + ' 未渲染出页面（stderr 尾部：' + meta.slice(-300).trim() + '）')
+        }
+        return pages
     }
-    return pages
+    throw new Error('pymupdf 渲染失败：' + messageOf(lastError))
+}
+
+/** 判断 PDF 是否应走逐页渲染兜底：pdfScan=force 强制；auto 仅在提取不到文本/报错时。 */
+function shouldScanPdfFallback(cfg: Record<string, any>, isPdf: boolean, mdLooksUnsupported: boolean): boolean {
+    if (!isPdf) return false
+    const mode = String(cfg.pdfScan || 'auto').toLowerCase()
+    if (mode === 'force') return true
+    return mdLooksUnsupported
 }
 
 /**
- * 纯扫描/纯图片 PDF 的多模态兜底：anydoc 转不出文本时，用 PyMuPDF 把每页渲染为 PNG，
- * 交给多模态模型逐页识别（不依赖任何 PDF 解析库的图片提取，PyMuPDF 是唯一兜底通道）。
+ * 纯扫描/纯图片 PDF 的多模态兜底：anydoc 转不出文本（或 pdfScan=force）时，
+ * 用 PyMuPDF 把每页渲染为 PNG，交给多模态模型逐页识别（不依赖任何 PDF 解析库的图片提取，
+ * PyMuPDF 是唯一兜底通道）。
  */
 async function describePdfFallback(cfg: Record<string, any>, filePath: string): Promise<{ images: Array<{ data: Buffer; mediaType: string; page: number }>; errors: string[]; source?: string }> {
     const errors: string[] = []
@@ -85,6 +129,7 @@ async function describePdfFallback(cfg: Record<string, any>, filePath: string): 
         if (pages.length > 0) return { images: pages, errors: [], source: 'pymupdf' as string }
         errors.push('pymupdf 未渲染出页面')
     } catch (error) {
+        logger.warn('pymupdf 渲染失败（' + filePath + '）：' + messageOf(error))
         errors.push('pymupdf 渲染失败：' + messageOf(error))
     }
     return { images: [], errors }
@@ -98,6 +143,8 @@ async function describePdfFallback(cfg: Record<string, any>, filePath: string): 
  * - 任一步失败都容错降级，绝不因"含图片/无法转换"而整体报错：文本拿不到就只描述内嵌图片，
  *   图片描述失败只记录该图片错误，都不会中断整份文档的解析。
  * - 不设上限：文档 Markdown 全文保留（不截断），内嵌图片/扫描页全部交给多模态识别（按 concurrency 排队）。
+ * - 日志覆盖每个决策点（格式 / toDocument assets / toMarkdown 长度与错误 / 是否走扫描兜底 /
+ *   每张图片落盘与识别结果），Linux 上跑一次即可从宿主线日【dsh-omnifile】定位问题。
  */
 async function processDocument(
     ctx: any,
@@ -114,6 +161,8 @@ async function processDocument(
     const fmt = typeof formatFromPath === 'function' ? formatFromPath(filePath) : undefined
     const isPdf = fmt === 'pdf'
     onProgress?.({ stage: 'doc', detail: '正在解析文档...', done: 0, total: 1 })
+    logger.info('processDocument start', { file: fileName, fmt: fmt ?? 'unknown', isPdf, bytes: bytes.length })
+    const scanMode = String(cfg.pdfScan || 'auto').toLowerCase()
 
     // 1) 文档模型 + 内嵌图片（PDF 无文档模型，跳过）
     let assets: any[] = []
@@ -121,8 +170,9 @@ async function processDocument(
         try {
             const document = await toDocument(bytes, fmt ?? undefined)
             assets = Array.isArray(document?.assets) ? document.assets : []
+            logger.debug('toDocument assets', { file: fileName, count: assets.length, imageLike: assets.filter((a: any) => String(a.mediaType || '').startsWith('image/')).length })
         } catch (error) {
-            debugLog('toDocument failed for', filePath, messageOf(error))
+            logger.warn('toDocument failed（' + fileName + '）：' + messageOf(error))
         }
     }
 
@@ -142,22 +192,30 @@ async function processDocument(
         }
     }
     markdownRaw = String(markdownRaw || '')
+    logger.info('toMarkdownBytes result', { file: fileName, len: markdownRaw.length, mdError: mdError !== undefined ? messageOf(mdError).slice(0, 200) : undefined })
 
     // 图片识别结果统一收集（PDF 兜底图片 + anydoc 内嵌图片）
     const savedImages: Array<Record<string, any>> = []
 
-    // 2.5) anydoc 支持格式解析失败时的多模态兜底：
-    //      - PDF：Markdown 失败/空文本时用 PyMuPDF 逐页渲染 PNG 识别；
-    //      - 非 PDF：文档 Markdown 失败时，下方第 3 步会把 toDocument 的图片交给多模态识别。
+    // 2.5) 扫描页兜底：
+    //      - pdfScan=force：任何 PDF 都逐页渲染识别（适合「图文混排/扫描+文字共存」的文件——
+    //        anydoc 能抽出部分文字时 markdown 非空，auto 模式下 mdLooksUnsupported=false 就不会触发
+    //        渲染，扫描页会整批丢失）；
+    //      - pdfScan=auto（默认）：仅当 Markdown 失败/空/像扫描时才渲染。
     const mdLooksUnsupported = markdownRaw === ''
         || mdError !== undefined
         || /unsupported|OCR|no extractable text|scanned/i.test(markdownRaw)
-    if (isPdf && mdLooksUnsupported) {
+    const doPdfScan = shouldScanPdfFallback(cfg, isPdf, mdLooksUnsupported)
+    logger.info('scan fallback decision', { file: fileName, isPdf, mdLooksUnsupported, scanMode, doPdfScan })
+    if (isPdf && doPdfScan) {
         try {
             const fallback = await describePdfFallback(cfg, filePath)
             if (fallback.images.length > 0) {
-                /* 不设页数上限：扫描 PDF 全部页都渲染并交给多模态识别（按 cfg.concurrency 排队）。 */
+                /* 不设页数上限：扫描 PDF 全部页都渲染并交给多模态识别（按 cfg.concurrency 排队）。
+                 * 注意 Linux「只有第一个 image」的常见诱因：renderPdfPagesWithPymupdf 用到了 python3
+                 * （旧代码只有 python）。这里保留每页独立的 UUID 命名 + 按页序索引，多页不互相覆盖。 */
                 const chosen = fallback.images
+                logger.info('scan fallback pages to OCR', { file: fileName, pages: chosen.length })
                 const limitPdf = createLimiter(cfg.concurrency || 1)
                 /* 并行识别完成顺序不定，必须按 index（=页码顺序）对齐收集后再拼装，保证扫描件页序不乱。 */
                 const pdfResults = new Array(chosen.length)
@@ -169,6 +227,7 @@ async function processDocument(
                         const assetPath = join(imagesDir, base + '-pdf-' + stamp + '-' + (index + 1) + ext)
                         await fs.mkdir(imagesDir, { recursive: true })
                         await fs.writeFile(assetPath, img.data)
+                        logger.debug('scan page saved', { file: fileName, page: index + 1, assetPath })
                         onProgress?.({ stage: 'image', detail: '识别扫描页 ' + (index + 1) + '/' + chosen.length, done: index + 1, total: chosen.length })
                         const description = await limitPdf(() => describeImageCached(ctx, cfg, assetPath, cfg.describePrompt || DEFAULT_DESCRIBE_PROMPT))
                         pdfResults[index] = {
@@ -179,6 +238,7 @@ async function processDocument(
                             pdfPage: img.page,
                         }
                     } catch (error) {
+                        logger.warn('scan page OCR failed', { file: fileName, page: index + 1, error: messageOf(error) })
                         pdfResults[index] = {
                             path: undefined,
                             name: 'pdf-page-' + (index + 1),
@@ -190,7 +250,7 @@ async function processDocument(
                 for (const entry of pdfResults) savedImages.push(entry)
             }
         } catch (error) {
-            debugLog('PDF 图片兜底失败：' + messageOf(error))
+            logger.warn('PDF 图片兜底失败（' + fileName + '）：' + messageOf(error))
         }
     }
 
@@ -201,6 +261,7 @@ async function processDocument(
         return mt.startsWith('image/') && Buffer.isBuffer(asset.data) && asset.data.length > 0
     })
     const chosen = candidates
+    logger.debug('embedded images to describe', { file: fileName, count: chosen.length })
     /* 保持文档内嵌图片原有顺序：并行识别后按索引对齐再拼装。 */
     const imageResults = new Array(chosen.length)
     await Promise.all(chosen.map(async (asset: any, index: number) => {
@@ -211,10 +272,12 @@ async function processDocument(
             const assetPath = join(imagesDir, base + '-' + stamp + '-' + (index + 1) + ext)
             await fs.mkdir(imagesDir, { recursive: true })
             await fs.writeFile(assetPath, asset.data)
+            logger.debug('embedded image saved', { file: fileName, index: index + 1, assetPath })
             onProgress?.({ stage: 'image', detail: '识别内嵌图片 ' + (index + 1) + '/' + chosen.length, done: index + 1, total: chosen.length })
             const description = await limit(() => describeImageCached(ctx, cfg, assetPath, cfg.describePrompt || DEFAULT_DESCRIBE_PROMPT))
             imageResults[index] = { path: assetPath, name: basename(assetPath), mediaType: asset.mediaType, description }
         } catch (error) {
+            logger.warn('embedded image OCR failed', { file: fileName, index: index + 1, error: messageOf(error) })
             imageResults[index] = {
                 path: undefined,
                 name: 'image-' + (index + 1),
@@ -246,7 +309,8 @@ async function processDocument(
         }).join('\n')
         body += '\n\n【文档内嵌图片识别结果】\n' + imageSection
     }
+    logger.info('processDocument done', { file: fileName, savedImages: savedImages.length, okImages: savedImages.filter((i: any) => i.error === undefined).length, bodyLen: body.length })
     return { markdown: body, images: savedImages, truncated: false, textError }
 }
 
-export { renderPdfPagesWithPymupdf, describePdfFallback, processDocument }
+export { renderPdfPagesWithPymupdf, describePdfFallback, processDocument, shouldScanPdfFallback }

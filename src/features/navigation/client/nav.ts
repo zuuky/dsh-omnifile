@@ -13,8 +13,8 @@
  *   流容器 `[data-chat-flow]`；消息行 `[data-time-hover-root]`；
  *   用户行 = 无 `data-turn-tail` 且含 `.bubble`；`data-pending-steering` 为待发送行。
  */
+import { logger } from '../../../core/client/logger.js'
 
-/** <nav>、命中带（strip）、锚点圆点、「更多」按钮与内容预览的元素标识（样式见 styles.ts）。 */
 const NAV_ATTR = 'data-omnifile-nav'
 const STRIP_ATTR = 'data-omnifile-nav-strip'
 const DOT_ATTR = 'data-omnifile-nav-dot'
@@ -26,11 +26,16 @@ const NAV_OFFSET = 20
 const WINDOW = 10
 /** hover 预览的用户消息文本最大字符数（超出截断 + 省略号）。 */
 const TIP_MAX_LEN = 100
+/** 兜底心跳间隔：即使窗口 resize 事件/ResizeObserver/focus 都没送达（Linux 窗口拖动 resize、
+ *  失焦渲染节流等常见），也周期性重算位置保证「实时跟随」。200ms 一次非常廉价：
+ *  position() 只在 left 真正变化时改 style（值比较短路），没有布局变化时是纯读数空转。 */
+const BEAT_MS = 200
 
 /** 定位导航：一次 llm 云输出可能拉高 flow，需跟随流宽度重新贴右缘。 */
 function installConversationNav(ctx: any): void {
     if (typeof document === 'undefined' || document.body === null) return
     const body = document.body
+    logger.debug('install conversation nav')
     const strip = document.createElement('div')
     strip.className = 'omnifile-nav-strip'
     strip.setAttribute(STRIP_ATTR, '')
@@ -65,38 +70,53 @@ function installConversationNav(ctx: any): void {
         !row.hasAttribute('data-turn-tail') && row.querySelector('[class*="bubble"]') !== null)
 
     /* ── 定位：贴消息流右缘，固定视口（稳定可见），低层级 + 事件穿透 ── */
-    const position = () => {
+    const position = (reason?: string) => {
         const flow = flowOf()
-        if (flow === null) return
+        if (flow === null) {
+            logger.debug('nav position: no flow', reason)
+            return
+        }
         const right = flow.getBoundingClientRect().right
         const next = Math.max(8, Math.min(right + NAV_OFFSET, window.innerWidth - bar.offsetWidth - 8))
-        if (bar.style.left !== next + 'px') bar.style.left = next + 'px'
+        const movedBar = bar.style.left !== next + 'px'
+        if (movedBar) bar.style.left = next + 'px'
         const stripLeft = Math.max(4, next - 20)
-        if (strip.style.left !== stripLeft + 'px') strip.style.left = stripLeft + 'px'
+        const movedStrip = strip.style.left !== stripLeft + 'px'
+        if (movedStrip) strip.style.left = stripLeft + 'px'
+        if (movedBar || movedStrip) {
+            logger.debug('nav position updated', { reason, right, left: next, innerWidth: window.innerWidth })
+        }
     }
     let posScheduled = false
     let posRaf = 0
     let posTimer = 0
+    let lastPositionAt = 0
     const cancelPosition = () => {
         if (posRaf > 0) cancelAnimationFrame(posRaf)
-        if (posTimer > 0) clearTimeout(posTimer)
+        if (posTimer > 0) window.clearTimeout(posTimer)
         posRaf = 0
         posTimer = 0
         posScheduled = false
     }
-    const requestPosition = () => {
+    const requestPosition = (reason?: string) => {
         cancelPosition()
         posScheduled = true
+        /* 关键修复：事件（resize/RO/focus/可见性等）到达时先「同步」执行一次 position()。
+         * Linux/桌面 webview 在窗口拖动 resize 等场景下 rAF 与 setTimeout 可能被节流/挂起
+         * （表现为「只有获取焦点后位置才刷新」），而事件本身仍会派发——同步定位保证此刻就贴对，
+         * 不依赖 rAF/定时器。 */
+        position(reason ? reason + ':sync' : undefined)
         /* 原生窗口（DSH Desktop 最大化/缩放/分栏等）后布局常滞后一帧：单次 rAF 会读到旧尺寸，
          * 导致导航停在原位置、挡住对话框，直到滚动/点击才被重新定位。这里连续两帧 + 短超时兜底，
          * 覆盖布局在后续帧才落定的情况。 */
         posRaf = requestAnimationFrame(() => {
-            position()
-            posRaf = requestAnimationFrame(() => position())
+            position(reason ? reason + ':raf1' : undefined)
+            posRaf = requestAnimationFrame(() => position(reason ? reason + ':raf2' : undefined))
         })
-        posTimer = setTimeout(() => {
+        posTimer = window.setTimeout(() => {
             posScheduled = false
-            position()
+            lastPositionAt = Date.now()
+            position(reason ? reason + ':timer' : undefined)
         }, 100)
     }
 
@@ -163,7 +183,7 @@ function installConversationNav(ctx: any): void {
     let builtLo = 0
     let builtHi = -1
     const render = () => {
-        position()
+        position('render')
         if (flowOf() === null) {
             bar.style.display = 'none'
             return
@@ -282,9 +302,37 @@ function installConversationNav(ctx: any): void {
     ctx.effect(() => {
         observer.observe(document.body, { childList: true, subtree: true })
         /* body 尺寸兜底 + flow 尺寸（聊天区宽度/布局变化）双路监听。 */
-        const sizeObserver = new ResizeObserver(() => requestPosition())
+        const sizeObserver = new ResizeObserver(() => requestPosition('reso'))
         sizeObserver.observe(document.body)
-        window.addEventListener('resize', requestPosition)
+        const onResize = () => requestPosition('resize')
+        window.addEventListener('resize', onResize)
+        /* 聚焦/可见性/布局视口变化：覆盖“事件没送达或 rAF/定时器被节流”的场景。
+         * 尤其 Linux/webview 下窗口拖动 resize 可能丢 resize 事件或渲染节流，
+         * 表现为“只有获取焦点后位置才刷新”——显式补 focus/visibility/viewport 监听。 */
+        const onFocus = () => requestPosition('focus')
+        const onVisible = () => {
+            if (document.visibilityState === 'visible') requestPosition('visible')
+        }
+        window.addEventListener('focus', onFocus)
+        document.addEventListener('visibilitychange', onVisible)
+        let vv: any = undefined
+        let vvResize: (() => void) | undefined = undefined
+        try {
+            vv = (window as any).visualViewport
+            if (vv !== undefined && vv !== null && typeof vv.addEventListener === 'function') {
+                vvResize = () => requestPosition('visualViewport')
+                vv.addEventListener('resize', vvResize)
+                vv.addEventListener('scroll', vvResize)
+            }
+        } catch (e) { /* 忽略 */ }
+        /* 兜底心跳：即使上述事件在失焦/后台/webview 场景全部没送达，只要导航可见就周期性
+         * 校正位置。position() 有值比较短路，无变化时零 style 写入，成本可忽略。 */
+        const beatTimer = window.setInterval(() => {
+            if (bar.style.display === 'none' || bar.style.display === '') return
+            /* 距离上次 requestPosition 的定时兜底很近时跳过，避免与 timer 兜底重复刷。 */
+            if (Date.now() - lastPositionAt < 80) return
+            position('beat')
+        }, BEAT_MS)
         bindScroller()
         bindFlow()
         render()
@@ -295,7 +343,18 @@ function installConversationNav(ctx: any): void {
                 flowObserver.disconnect()
                 flowObserver = null
             }
-            window.removeEventListener('resize', requestPosition)
+            window.removeEventListener('resize', onResize)
+            window.removeEventListener('focus', onFocus)
+            document.removeEventListener('visibilitychange', onVisible)
+            if (vvResize !== undefined) {
+                try {
+                    if (vv !== undefined) {
+                        vv.removeEventListener('resize', vvResize)
+                        vv.removeEventListener('scroll', vvResize)
+                    }
+                } catch (e) { /* 忽略 */ }
+            }
+            window.clearInterval(beatTimer)
             if (currentScroller !== null) currentScroller.removeEventListener('scroll', onScroll)
             strip.remove()
             bar.remove()

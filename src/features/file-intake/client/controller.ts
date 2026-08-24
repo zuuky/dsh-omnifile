@@ -4,6 +4,7 @@
 import { SOURCE, KIND_IMAGE, KIND_DOC, KIND_TEXT, KIND_MEDIA, KIND_OTHER, MARKER_STATUS_OK, MARKER_STATUS_UNREADABLE, MARKER_STATUS_FAILED, markerText, sourcePathOf } from '../../../core/index.js'
 import { DEFAULT_LIMITS, CANDIDATE_LIMIT } from './constants.js'
 import { id, humanBytes, messageOf, iconFor, isImageFile } from '../../../core/client/util.js'
+import { logger, setLogLevel } from '../../../core/client/logger.js'
 
 /** 输入框内 chip 的显示标签最大长度（字符）。DSH 会把引用的草稿文本写成 `@` + label，
  *  超长文件名会整体塞进输入框导致溢出/焦点/换行体验差；这里缩短为带省略号的短名，
@@ -68,7 +69,8 @@ class OmnifileController {
         this.loadLimits()
     }
 
-    /** 从宿主读取当前生效的客户端限额（文件大小/单次文件批量/轮询间隔），失败静默保留缺省值。 */
+    /** 从宿主读取当前生效的客户端限额（文件大小/单次文件批量/轮询间隔），失败静默保留缺省值。
+     *  顺带按宿主 cfg.logLevel 同步客户端日志级别（live，设置保存后下次请求即生效）。 */
     loadLimits(): void {
         const controller = this
         fetch('/api/omnifile/config')
@@ -80,6 +82,15 @@ class OmnifileController {
             })
             .then(function (json: any) {
                 const limits = json && json.ok === true ? json.limits : null
+                const cfg = json && json.ok === true ? json.config : null
+                /* 优先用 host 已生效的级别（含 DSH_OMNIFILE_LOG_LEVEL 环境变量强制）；其次 cfg.logLevel。 */
+                const effLevel = cfg !== null && typeof cfg.effectiveLogLevel === 'string'
+                    ? cfg.effectiveLogLevel
+                    : (cfg !== null && typeof cfg.logLevel === 'string' ? cfg.logLevel : undefined)
+                if (typeof effLevel === 'string') {
+                    try { setLogLevel(effLevel) } catch (e) { /* ignore */ }
+                    logger.debug('client log level from host config: ' + effLevel)
+                }
                 if (limits === null) return
                 /* maxBatchFiles 是新键；旧 maxBatchImages 兼容兜底（取其一）。 */
                 const batch = Number(limits.maxBatchFiles) > 0
@@ -210,12 +221,16 @@ class OmnifileController {
         const json = await response.json().catch(function () {
             return {}
         })
-        if (json && json.ok === true) return {
-            ok: true,
-            path: json.path,
-            kind: json.kind,
-            size: json.size,
+        if (json && json.ok === true) {
+            logger.debug('save ok', { name: file.name, path: json.path, kind: json.kind, size: json.size })
+            return {
+                ok: true,
+                path: json.path,
+                kind: json.kind,
+                size: json.size,
+            }
         }
+        logger.warn('save failed', { name: file.name, error: (json && json.error) || ('HTTP ' + response.status) })
         return { ok: false, error: (json && json.error) || ('上传失败（HTTP ' + response.status + '）') }
     }
 
@@ -299,6 +314,7 @@ class OmnifileController {
             appearance: 'file',
             clipboardText: '[文件: ' + file.name + ']',
         }, { start: span.start, end: span.start, draftRev: span.draftRev })
+        logger.debug('addNonImage chip', { name: file.name, ref, accepted, at: span.start })
         if (!accepted) {
             this.records.delete(ref)
             return null
@@ -312,6 +328,7 @@ class OmnifileController {
         const input = this.inputFor(sessionId)
         if (input === undefined) return
         const state = input.state.getSnapshot()
+        logger.info('addFiles', { sessionId, total: files.length, names: files.map((f: File) => f.name) })
         /* 单次上传上限：maxBatchFiles 是「一次上传所有文件（图片也是文件）的总数」。
          * 超上限时截断到上限并明确提示，而不是静默丢文件/让并发把后面的挤掉。 */
         const maxBatch = Math.max(1, Number(this.limits.maxBatchFiles) || DEFAULT_LIMITS.maxBatchFiles)
@@ -421,16 +438,22 @@ class OmnifileController {
                         return {}
                     })
                 })
-                if (!json || json.ok !== true) throw new Error((json && json.error) || ('处理失败（HTTP ' + (json && json.status) + '）'))
+                if (!json || json.ok !== true) {
+                    const err = (json && json.error) || ('处理失败（HTTP ' + (json && json.status) + '）')
+                    logger.warn('process failed', { name: record.name, path: record.path, error: err })
+                    throw new Error(err)
+                }
                 record.status = 'done'
                 record._result = json
                 if (typeof json.parsedPath === 'string' && json.parsedPath !== '') record.parsedPath = json.parsedPath
                 this.changed()
+                logger.debug('process ok', { name: record.name, parsedPath: record.parsedPath, images: (json.images || []).length })
                 return json
             } catch (error) {
                 record.status = 'error'
                 record.error = messageOf(error)
                 this.changed()
+                logger.error('process error', { name: record.name, path: record.path, error: record.error })
                 throw error
             } finally {
                 stopPoll()
@@ -577,9 +600,20 @@ class OmnifileController {
             return o.source === common.SOURCE && o.occurrenceId === occurrence.occurrenceId && o.ref === occurrence.ref
         })
         if (current === undefined) return
+        /* 移除必须删掉整个引用占位符 [offset, offset+length)（DSH 草稿里占位写成 `@`+label，
+         * length = label.length + 1）。旧实现只删 offset 处 1 个字符（@），会把文件名作为
+         * 纯文本残留在输入框里——「文件取消了，@ 没了但文件名还在」。 */
+        const recordForSpan = this.records.get(occurrence.ref)
+        let spanLen = typeof current.length === 'number' && current.length > 0 ? current.length : 0
+        if (spanLen <= 0 && recordForSpan !== undefined) {
+            /* 兜底：按插入时 chipLabel(name) 推算 @+label 长度。 */
+            spanLen = chipLabel(recordForSpan.name).length + 1
+        }
+        spanLen = Math.max(1, spanLen)
+        logger.debug('remove occurrence', { ref: occurrence.ref, offset: current.offset, length: current.length, spanLen })
         const accepted = input.insertText('', {
             start: current.offset,
-            end: current.offset + 1,
+            end: current.offset + spanLen,
             draftRev: snapshot.draftRev,
         })
         if (!accepted) return
@@ -615,6 +649,7 @@ class OmnifileController {
                 }
                 controller.records.set(ref, record)
                 controller.changed()
+                logger.debug('onPick selected', { name: record.name, path: record.path, ref })
                 /* 选中即解析：工作区文件已有真实路径，立即后台 /process，发送时 serialize 会 await。 */
                 controller.startProcess(ref).catch(function () {})
                 /* @ 菜单关闭后会丢焦点：选中后自动把焦点还给输入框，便于继续输入。 */

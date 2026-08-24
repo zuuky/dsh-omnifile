@@ -5,7 +5,7 @@ import fs from 'node:fs/promises'
 import { basename, join, resolve, sep } from 'node:path'
 import { messageOf } from '../index.js'
 import { nameCharLimit } from './config.js'
-import { debugLog } from './logger.js'
+import { logger } from './logger.js'
 
 /** 无会话工作目录的错误文案（sessionCwd / agentCwd 共用）。 */
 const ERR_NO_CWD = '当前会话没有工作目录'
@@ -81,7 +81,7 @@ async function writeParsedMarkdown(cwd: string, sourcePath: string, markdown: st
         await fs.writeFile(parsedPath, String(markdown ?? ''), 'utf8')
         return parsedPath
     } catch (error) {
-        debugLog('写解析结果失败：' + messageOf(error))
+        logger.warn('写解析结果失败（' + sourcePath + '）：' + messageOf(error))
         return undefined
     }
 }
