@@ -44,6 +44,7 @@ export declare const Config: z<Schemastery.ObjectS<{
     progressPollMs: z<number, number>;
     logLevel: z<string, string>;
     pdfScan: z<string, string>;
+    pdfPython: z<string, string>;
 }>, Schemastery.ObjectT<{
     providerRef: z<string, string>;
     reasoningEffort: z<string, string>;
@@ -67,6 +68,7 @@ export declare const Config: z<Schemastery.ObjectS<{
     progressPollMs: z<number, number>;
     logLevel: z<string, string>;
     pdfScan: z<string, string>;
+    pdfPython: z<string, string>;
 }>>;
 /** 文档 Markdown 保留字符上限（cfg.docMaxChars 缺省 120000）。 */
 export declare function docChars(cfg: Record<string, any>): number;

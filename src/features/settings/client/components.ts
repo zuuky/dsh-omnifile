@@ -87,7 +87,7 @@ function OmnifileSettings(props: any): any {
         const target = draft || base
         const fields = ['providerRef', 'describePrompt', 'concurrency', 'temperature', 'maxTokens',
             'listMaxFiles', 'listMaxDepth', 'maxBatchFiles', 'maxFileBytes', 'timeoutMs',
-            'logLevel', 'pdfScan']
+            'logLevel', 'pdfScan', 'pdfPython']
         const writes: Array<[string, any]> = fields
             .filter(function (key) {
                 return target[key] !== undefined && target[key] !== null
@@ -299,6 +299,19 @@ function OmnifileSettings(props: any): any {
                 React.createElement('option', { key: 'auto', value: 'auto' }, 'auto（默认：提取不到文本才渲染）'),
                 React.createElement('option', { key: 'force', value: 'force' }, 'force（任何 PDF 都逐页渲染识别）'),
             ]), '扫描件+文字混排的 PDF：anydoc 能抽出文字时 auto 不会渲染图片页 → 扫描页丢失。改用 force 会把每页都渲染识别（成本较高）。'),
+        ]),
+        /* PDF 扫描页渲染的解释器（已装 pymupdf；留空自动探测 python3/python） */
+        React.createElement('div', { className: 'omnifile-cfg-group' }, [
+            React.createElement('span', { className: 'omnifile-cfg-label', title: 'PyMuPDF 渲染 PDF 扫描页用的 Python 解释器路径；留空自动探测。Linux 上若提示“pymupdf 未安装”，安装后把解释器路径填这儿，或启动时用 DSH_OMNIFILE_PYTHON=<路径> 环境变量' }, 'PDF 渲染解释器 (python)'),
+            React.createElement('input', {
+                className: 'omnifile-cfg-text',
+                type: 'text',
+                placeholder: '留空 = 自动探测 python3/python；例如 /usr/bin/python3',
+                value: typeof value.pdfPython === 'string' ? value.pdfPython : '',
+                onChange: function (e: any) {
+                    update(['pdfPython'], e.target.value)
+                },
+            }),
         ]),
         /* 识图提示词（整行） */
         React.createElement('div', { className: 'omnifile-cfg-group' }, [

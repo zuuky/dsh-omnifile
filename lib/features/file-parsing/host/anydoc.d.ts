@@ -2,9 +2,11 @@
  * 用 Python(PyMuPDF) 把 PDF 每页渲染为 PNG——当 anydoc 转不出文本（pdfScan=auto）
  * 或强制逐页渲染（pdfScan=force）时的兜底。
  * 旧实现只 spawn 'python'：Linux 常见只有 python3，spawn 直接 ENOENT → 一张都渲染不出，
- * 表现为「扫描件一个图都没有/只有第一个」。这里按平台依次尝试 python/python3 并记录实际使用。
+ * 表现为「扫描件一个图都没有/只有第一个」。这里按平台依次尝试 python/python3 并记录实际使用；
+ * 若解释器存在但没装 pymupdf，报错会明确给出「请安装 PyMuPDF」与可操作命令（此前把最终原因
+ * 误报成备用解释器 ENOENT，非常误导）。
  */
-declare function renderPdfPagesWithPymupdf(filePath: string): Promise<Array<{
+declare function renderPdfPagesWithPymupdf(filePath: string, candidates?: string[]): Promise<Array<{
     data: Buffer;
     mediaType: string;
     page: number;

@@ -80,6 +80,7 @@ export const Config = z.object({
     /* 日志与 PDF 扫描页兜底策略（可在设置界面配置，live 生效）。 */
     logLevel: z.string().default('warn').description('日志级别：debug/info/warn/error（debug 最详细，便于 Linux 排障）'),
     pdfScan: z.string().default('auto').description('PDF 扫描页兜底：auto=仅当提取不到文本时逐页渲染识别；force=无论是否有文本都逐页渲染识别（适合扫描件与图文混排文档，成本较高）'),
+    pdfPython: z.string().default('').description('PDF 扫描页渲染所用 Python 解释器（已装好 pymupdf/fitz 模块）的路径；留空自动探测 python3/python。可用环境变量 DSH_OMNIFILE_PYTHON 覆盖'),
 })
 
 /** 文档 Markdown 保留字符上限（cfg.docMaxChars 缺省 120000）。 */

@@ -63,9 +63,18 @@ omnifile:
 omnifile:
   logLevel: debug        # debug / info / warn（默认）/ error
   pdfScan: auto          # auto / force —— 扫描件与图文混排 PDF 的处理策略
+  pdfPython: ''          # PDF 扫描页渲染用的 Python 解释器路径（已装 pymupdf）；留空自动探测
 ```
 
 - `pdfScan`：`auto`（默认）只在 anydoc 提取不到文本时才把 PDF 逐页渲染为图片识别；**扫描页 + 文字混排**的 PDF 里 anydoc 若能抽到部分文字，`auto` 不会触发逐页渲染，图片页会丢失——这类文件请改用 `force`（任何 PDF 都逐页渲染识别，成本较高）。
+- **扫描 PDF 的逐页渲染依赖 PyMuPDF**（Linux 常用 `python3` 环境里需先安装，否则日志出现
+  「pymupdf not installed under python3」且扫描页一图都出不来）：
+  ```bash
+  python3 -m pip install pymupdf      # 或 python3 -m pip install pymupdf --user
+  python3 -c "import pymupdf"        # 验证安装成功（无输出即 OK）
+  ```
+  若 DSH 宿主进程 PATH 里的解释器不对，可在设置里把 `pdfPython` 填成已装好 pymupdf 的解释器路径，
+  或启动 DSH 时用环境变量 `DSH_OMNIFILE_PYTHON=<解释器路径>`（环境变量优先级最高）。
 - 日志出处（双份，便于定位）：
   - **宿主端**：每条日志同时镜像到 DSH 宿主 `ctx.logger` 和 `console.error`。DSH 会把 `ctx.logger` 持久化到
     `<userData>/logs/dsh-YYYY-MM-DD.log`（全量）与 `dsh-YYYY-MM-DD.error.log`（warn/error），

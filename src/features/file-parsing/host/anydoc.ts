@@ -17,16 +17,43 @@ import { logger } from '../../../core/host/logger.js'
  * 纯扫描/纯图片 PDF 兜底：anydoc 转不出文本时，用 Python(PyMuPDF) 把每页
  * 渲染为 PNG，交给多模态模型逐页识别（纯 JS 提取器已弃用，PyMuPDF 为唯一兜底）。
  * ═══════════════════════════════════════════════════════════════════ */
-/** 可用 Python 可执行名（Linux 常只有 python3，Windows 常只有 python）。 */
-const PYTHON_CANDIDATES = process.platform === 'win32' ? ['python', 'python3'] : ['python3', 'python']
+
+/**
+ * 解析候选 Python 解释器（按优先级）：
+ *  1) 配置 pdfPython（设置页可填已装好 pymupdf 的解释器绝对路径）；
+ *  2) 环境变量 DSH_OMNIFILE_PYTHON（容器/无 GUI 场景，不依赖设置）；
+ *  3) 平台默认：Linux 常只有 python3（先试），Windows 常只有 python（先试），再加对方兜底。
+ * 去重后返回。
+ */
+function resolvePythonCandidates(cfg: Record<string, any>): string[] {
+    const list: string[] = []
+    const push = (bin: unknown) => {
+        if (typeof bin !== 'string' || bin.trim() === '') return
+        const b = bin.trim()
+        if (list.indexOf(b) < 0) list.push(b)
+    }
+    push(cfg?.pdfPython)
+    push(process.env.DSH_OMNIFILE_PYTHON)
+    if (process.platform === 'win32') {
+        push('python')
+        push('python3')
+    } else {
+        push('python3')
+        push('python')
+    }
+    if (list.length === 0) list.push(process.platform === 'win32' ? 'python' : 'python3')
+    return list
+}
 
 /**
  * 用 Python(PyMuPDF) 把 PDF 每页渲染为 PNG——当 anydoc 转不出文本（pdfScan=auto）
  * 或强制逐页渲染（pdfScan=force）时的兜底。
  * 旧实现只 spawn 'python'：Linux 常见只有 python3，spawn 直接 ENOENT → 一张都渲染不出，
- * 表现为「扫描件一个图都没有/只有第一个」。这里按平台依次尝试 python/python3 并记录实际使用。
+ * 表现为「扫描件一个图都没有/只有第一个」。这里按平台依次尝试 python/python3 并记录实际使用；
+ * 若解释器存在但没装 pymupdf，报错会明确给出「请安装 PyMuPDF」与可操作命令（此前把最终原因
+ * 误报成备用解释器 ENOENT，非常误导）。
  */
-async function renderPdfPagesWithPymupdf(filePath: string): Promise<Array<{ data: Buffer; mediaType: string; page: number }>> {
+async function renderPdfPagesWithPymupdf(filePath: string, candidates?: string[]): Promise<Array<{ data: Buffer; mediaType: string; page: number }>> {
     const script = [
         'import sys',
         'try:',
@@ -46,9 +73,13 @@ async function renderPdfPagesWithPymupdf(filePath: string): Promise<Array<{ data
         'sys.stdout.buffer.flush()',
     ].join('\n')
 
-    /* 逐个尝试候选解释器；全部失败时汇总最后一个错误。 */
-    let lastError: unknown = undefined
-    for (const bin of PYTHON_CANDIDATES) {
+    const bins = (candidates !== undefined && candidates.length > 0) ? candidates : resolvePythonCandidates({})
+    /* 错误聚合：pymupdf 缺失是「可操作主因」，spawn 失败是环境问题（解释器不存在/权限等）。 */
+    let moduleMissingAt: string | undefined = undefined
+    const spawnFailures: string[] = []
+    const otherCauses: string[] = []
+
+    for (const bin of bins) {
         const output: Array<Buffer> = []
         let meta = ''
         let spawnFailed: unknown = undefined
@@ -68,20 +99,19 @@ async function renderPdfPagesWithPymupdf(filePath: string): Promise<Array<{ data
                 child.on('close', (code) => {
                     if (code !== 0 && spawnFailed === undefined && !meta.includes('__PYMUPDF_MISSING__')) {
                         /* 非零退出但没 spawn 失败：把退出码与 stderr 尾部汇总进错误。 */
-                        const tail = meta.slice(-300).trim()
-                        rejectRun(new Error(bin + ' 退出码 ' + code + (tail !== '' ? '：' + tail : '')))
+                        rejectRun(new Error(bin + ' 退出码 ' + code + '（stderr 尾部：' + meta.slice(-300).trim() + '）'))
                         return
                     }
                     resolveRun()
                 })
             })
         } catch (error) {
-            lastError = error
+            spawnFailures.push(bin + ': ' + messageOf(error))
             logger.warn('pymupdf spawn failed with ' + bin + ': ' + messageOf(error) + '（尝试下一个解释器）')
             continue
         }
         if (meta.includes('__PYMUPDF_MISSING__')) {
-            lastError = new Error('pymupdf 未安装')
+            moduleMissingAt = moduleMissingAt ?? bin
             logger.warn('pymupdf not installed under ' + bin + '（尝试下一个解释器）')
             continue
         }
@@ -102,11 +132,24 @@ async function renderPdfPagesWithPymupdf(filePath: string): Promise<Array<{ data
         }
         logger.info('pymupdf render OK: python=' + bin + ' pages=' + pages.length + ' file=' + basename(filePath))
         if (pages.length === 0) {
-            lastError = new Error(bin + ' 未渲染出页面（stderr 尾部：' + meta.slice(-300).trim() + '）')
+            otherCauses.push(bin + ' 未渲染出页面（stderr 尾部：' + meta.slice(-300).trim() + '）')
+            continue
         }
         return pages
     }
-    throw new Error('pymupdf 渲染失败：' + messageOf(lastError))
+
+    /* 全部失败：优先报「可操作的主因」。 */
+    if (moduleMissingAt !== undefined) {
+        throw new Error('PDF 扫描页渲染所需的 PyMuPDF 未安装（解释器 ' + moduleMissingAt + ' 可用但缺少 pymupdf/fitz 模块）。'
+            + '请安装：' + moduleMissingAt + ' -m pip install pymupdf；'
+            + '或在设置 → DshOmniFile → PDF 扫描页中把 pdfPython 填成已装好 pymupdf 的解释器路径'
+            + '（或用环境变量 DSH_OMNIFILE_PYTHON=<解释器路径> 启动 DSH）。'
+            + (spawnFailures.length > 0 ? ' 其余候选：' + spawnFailures.join('；') : ''))
+    }
+    if (otherCauses.length > 0) {
+        throw new Error('pymupdf 渲染失败：' + otherCauses.join('；'))
+    }
+    throw new Error('pymupdf 渲染失败（找不到可用 Python 解释器）：' + (spawnFailures.length > 0 ? spawnFailures.join('；') : '无候选可用'))
 }
 
 /** 判断 PDF 是否应走逐页渲染兜底：pdfScan=force 强制；auto 仅在提取不到文本/报错时。 */
@@ -124,8 +167,10 @@ function shouldScanPdfFallback(cfg: Record<string, any>, isPdf: boolean, mdLooks
  */
 async function describePdfFallback(cfg: Record<string, any>, filePath: string): Promise<{ images: Array<{ data: Buffer; mediaType: string; page: number }>; errors: string[]; source?: string }> {
     const errors: string[] = []
+    /* 候选解释器：配置/环境优先（见 resolvePythonCandidates）。 */
+    const candidates = resolvePythonCandidates(cfg)
     try {
-        const pages = await renderPdfPagesWithPymupdf(filePath)
+        const pages = await renderPdfPagesWithPymupdf(filePath, candidates)
         if (pages.length > 0) return { images: pages, errors: [], source: 'pymupdf' as string }
         errors.push('pymupdf 未渲染出页面')
     } catch (error) {
@@ -206,7 +251,7 @@ async function processDocument(
         || mdError !== undefined
         || /unsupported|OCR|no extractable text|scanned/i.test(markdownRaw)
     const doPdfScan = shouldScanPdfFallback(cfg, isPdf, mdLooksUnsupported)
-    logger.info('scan fallback decision', { file: fileName, isPdf, mdLooksUnsupported, scanMode, doPdfScan })
+    logger.info('scan fallback decision', { file: fileName, isPdf, mdLooksUnsupported, scanMode, doPdfScan, pythonCandidates: resolvePythonCandidates(cfg) })
     if (isPdf && doPdfScan) {
         try {
             const fallback = await describePdfFallback(cfg, filePath)
