@@ -142,17 +142,6 @@ function htmlToText(raw: unknown): string {
         .trim()
 }
 
-/** 截断长文本：超出 maxChars 时追加可读提示，返回 {body, truncated}。 */
-function truncateLong(raw: unknown, maxChars: number): { body: string; truncated: boolean } {
-    const text = String(raw ?? '')
-    const max = Math.max(1, Number(maxChars) || 120000)
-    if (text.length <= max) return { body: text, truncated: false }
-    return {
-        body: text.slice(0, max) + '\n\n...（内容过长，已截断，原文共 ' + text.length + ' 字符）',
-        truncated: true,
-    }
-}
-
 /**
  * 判断文件内容是否更像二进制而非文本。
  * 修复说明：旧实现直接统计原始字节的“控制字符”占比（byte > 0x7e && byte < 0xa0），
@@ -214,5 +203,5 @@ async function processText(ctx: any, cfg: Record<string, any>, cwd: string, file
 
 export {
     countReplacement, decodeWith, utf32Decode, tryUtf16NoBom, decodeText,
-    htmlToText, truncateLong, isBinaryish, processText,
+    htmlToText, isBinaryish, processText,
 }

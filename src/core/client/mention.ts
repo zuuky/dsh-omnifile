@@ -9,6 +9,8 @@
  *  - 目录 drill：`@dir/` 或 `@"dir/`（无闭合引号）→ 不是最终文件，忽略
  *  - 会话 mention：`@[Label](dsh-session:…)` → appearance 'session'，不处理
  */
+import { basenameOf } from './util.js'
+
 const MENTION_SOURCE = 'reference'
 const MENTION_APPEARANCE = 'file'
 
@@ -49,13 +51,6 @@ function mentionPathOf(mention: string): string | null {
     return path
 }
 
-/** 路径的 basename（兼容 / 与 \）。 */
-function basenameOf(path: string): string {
-    const p = String(path || '')
-    const i = Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\'))
-    return i < 0 ? p : p.slice(i + 1)
-}
-
 /**
  * 从对话正文提取全部官方文件 mention。
  * @ 须位于行首或空白/括号/冒号之后（官方语法：输入开头或空白后的 token），避免 email
@@ -86,4 +81,4 @@ function hasFileMention(text: string): boolean {
     return extractFileMentions(text).length > 0
 }
 
-export { MENTION_SOURCE, MENTION_APPEARANCE, mentionPathOf, basenameOf, extractFileMentions, hasFileMention }
+export { MENTION_SOURCE, MENTION_APPEARANCE, mentionPathOf, extractFileMentions, hasFileMention }

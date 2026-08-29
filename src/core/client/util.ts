@@ -2,7 +2,7 @@
  * 客户端通用工具函数。
  */
 import * as React from 'react'
-import { KIND_IMAGE, KIND_DOC, KIND_MEDIA } from '../index.js'
+import { KIND_IMAGE, KIND_DOC, KIND_MEDIA, messageOf } from '../index.js'
 
 /** 生成唯一 id（优先 crypto.randomUUID）。 */
 function id(): string {
@@ -18,12 +18,7 @@ function humanBytes(bytes: number): string {
     return (bytes / 1024 / 1024).toFixed(1) + ' MB'
 }
 
-/** 提取错误的可读消息（Promise reject / try-catch 通用）。 */
-function messageOf(error: unknown): string {
-    return error instanceof Error ? error.message : String(error)
-}
-
-/** 订阅 store：封装 useSyncExternalStore；兼容只暴露 snapshot() 的对象（如本插件 controller）。 */
+/** 订阅 store：封装 useSyncExternalStore；优先 getSnapshot，兼容仅暴露 snapshot() 的旧 store。 */
 function useStore(store: any): any {
     const read = typeof store.getSnapshot === 'function'
         ? function () { return store.getSnapshot() }

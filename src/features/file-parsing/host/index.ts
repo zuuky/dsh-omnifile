@@ -56,7 +56,7 @@ export function registerFileParsing(ctx: any, getConfig: () => Record<string, an
                 }
                 if (kind === 'doc') {
                     setProgress(token, { stage: 'doc', detail: '正在解析文件...', done: 0, total: 1 })
-                    const result = await processDocument(ctx, cfg, cwd, target, basename(target), undefined, (patch) => setProgress(token, patch))
+                    const result = await processDocument(ctx, cfg, cwd, target, basename(target), (patch) => setProgress(token, patch))
                     // 解析结果落盘为 <uploads>/<源文件名>.md，折叠卡片懒加载与大模型 read 用同一路径
                     const parsedPath = await writeParsedMarkdown(cwd, target, result.markdown, srcName)
                     setProgress(token, { stage: 'doc', detail: '解析完成', done: 1, total: 1 })

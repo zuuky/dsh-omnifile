@@ -1,8 +1,7 @@
 /**
  * 客户端消息标记解析：从消息正文提取「已解析文件」清单 / 判断是否存在解析标记。
- * 正则的状态分支用 common 常量动态生成（唯一来源 common）。
+ * 正则的状态分支用 core 常量动态生成（消息标记唯一来源 src/core）。
  */
-import * as React from 'react'
 import { MARKER_STATUS_OK, MARKER_STATUS_UNREADABLE, MARKER_STATUS_FAILED, MARKER_UNKNOWN, MARKER_PREFIX, KIND_DOC, KIND_OTHER, sourcePathOf } from '../../../core/index.js'
 import { extractFileMentions, hasFileMention } from '../../../core/client/mention.js'
 import { basenameOf, textOf } from '../../../core/client/util.js'
@@ -68,11 +67,6 @@ function extractFiles(content: any): Array<{ name: string; kind?: string; path?:
     return files
 }
 
-/** 判断消息是否存在「已解析文件」标记（纯可读文本，无 token）。 */
-function hasParseMarker(content: any): boolean {
-    return PARSE_MARKER_RE !== null && PARSE_MARKER_RE.test(textOf(content))
-}
-
 /** 判断消息是否应展示文件卡片：有解析标记或有官方 @ 文件 mention。 */
 function hasFileCard(content: any): boolean {
     const text = textOf(content)
@@ -101,4 +95,4 @@ function markStartedCard(messageId: string): boolean {
     return false
 }
 
-export { PARSE_STATUS_RE, PARSE_RE, PARSE_MARKER_RE, rebuildParsers, extractFiles, hasParseMarker, hasFileCard, chatNode, markStartedCard, React }
+export { PARSE_STATUS_RE, PARSE_RE, PARSE_MARKER_RE, rebuildParsers, extractFiles, hasFileCard, chatNode, markStartedCard }

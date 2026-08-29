@@ -25,8 +25,6 @@ export const MAX_REQUEST_BODY_BYTES = 8 * 1024 * 1024
 export const BASE64_INFLATE = 4 / 3
 /** /save 兜底的单文件上限（Config.maxFileBytes 缺省时使用）。 */
 export const MAX_SAVE_FALLBACK_BYTES = 50 * 1024 * 1024
-/** PDF 扫描页兜底模式的合法取值（印刷文本 PDF 切到 force 会把所有页都渲染识别，成本显著升高）。 */
-export const PDF_SCAN_MODES = ['auto', 'force'] as const
 
 /** 文件名清洗后的默认最大长度（sanitizeName 截断用，apply 时按 cfg.maxNameChars 覆盖）。 */
 let maxNameChars = 120
@@ -59,10 +57,9 @@ export const Config = z.object({
     enableVariants: z.boolean().default(true).description('为文本-only 主模型注册 omnifile-* 图像变体提供商（固定默认开启）'),
     timeoutMs: z.number().default(60000).description('单次多模态调用的超时（毫秒）'),
     maxFileBytes: z.number().default(50 * 1024 * 1024).description('单个上传文件大小上限'),
-    /* 以下三项不再作为限制/可配置项（字段保留仅为兼容旧 settings.yaml，代码不再按它们截断/限量）：
+    /* 以下两项不再作为限制/可配置项（字段保留仅为兼容旧 settings.yaml，代码不再按它们截断/限量）：
      *  - maxDocImages：文档内嵌图片全部交给多模态识别（图片按 concurrency 排队），不设数量上限；
-     *  - docMaxChars：文档转 Markdown 不截断，交由大模型上下文长度自行处理；
-     *  - maxNameChars：文件名固定 120 字符。 */
+     *  - docMaxChars：文档转 Markdown 不截断，交由大模型上下文长度自行处理。 */
     maxDocImages: z.number().default(8).description('（已取消限制，保留兼容旧配置）'),
     docMaxChars: z.number().default(120000).description('（已取消限制，保留兼容旧配置）'),
     concurrency: z.number().default(1).description('调用多模态模型的并发数（默认 1）'),
@@ -73,7 +70,7 @@ export const Config = z.object({
     describeCacheMax: z.number().default(300).description('多模态识图结果缓存条数上限（LRU，默认 300）'),
     /* @ 文件选择功能已移交 DSH 官方（dsh-file-reference/@file 补全），
      * 不再保留 listMaxFiles/listMaxDepth（官方实现自行管理列举上限）。 */
-    maxNameChars: z.number().default(120).description('文件名清洗后的最大长度（固定 120，不提供修改）'),
+    maxNameChars: z.number().default(120).description('文件名清洗后的最大长度（默认 120；设置页不提供，可在 settings.yaml 调整）'),
     maxBatchFiles: z.number().default(20).description('单次上传文件总数上限（图片也是文件；默认 20）'),
     maxBatchImages: z.number().default(0).description('已废弃，改用 maxBatchFiles；0=未设置（保留兼容旧配置）'),
     progressPollMs: z.number().default(400).description('解析进度轮询间隔，毫秒（客户端，默认 400）'),
@@ -82,13 +79,3 @@ export const Config = z.object({
     pdfScan: z.string().default('auto').description('PDF 扫描页兜底：auto=仅当提取不到文本时逐页渲染识别；force=无论是否有文本都逐页渲染识别（适合扫描件与图文混排文档，成本较高）'),
     pdfPython: z.string().default('').description('PDF 扫描页渲染所用 Python 解释器（已装好 pymupdf/fitz 模块）的路径；留空自动探测 python3/python。可用环境变量 DSH_OMNIFILE_PYTHON 覆盖'),
 })
-
-/** 文档 Markdown 保留字符上限（cfg.docMaxChars 缺省 120000）。 */
-export function docChars(cfg: Record<string, any>): number {
-    return Math.max(1, Number(cfg?.docMaxChars) || 120000)
-}
-
-/** 单个文档交给多模态识别的内嵌图片/扫描页预算（显式传入优先，否则取 cfg.maxDocImages）。 */
-export function imageBudget(cfg: Record<string, any>, override?: number): number {
-    return typeof override === 'number' ? Math.max(0, override) : (cfg?.maxDocImages || 8)
-}

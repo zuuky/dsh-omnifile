@@ -13,8 +13,6 @@ export declare const MAX_REQUEST_BODY_BYTES: number;
 export declare const BASE64_INFLATE: number;
 /** /save 兜底的单文件上限（Config.maxFileBytes 缺省时使用）。 */
 export declare const MAX_SAVE_FALLBACK_BYTES: number;
-/** PDF 扫描页兜底模式的合法取值（印刷文本 PDF 切到 force 会把所有页都渲染识别，成本显著升高）。 */
-export declare const PDF_SCAN_MODES: readonly ['auto', 'force'];
 /** 当前生效的文件名最大长度（字符）。 */
 export declare function nameCharLimit(): number;
 /** 当前生效的识图缓存条数上限（LRU）。 */
@@ -66,7 +64,3 @@ export declare const Config: z<Schemastery.ObjectS<{
     pdfScan: z<string, string>;
     pdfPython: z<string, string>;
 }>>;
-/** 文档 Markdown 保留字符上限（cfg.docMaxChars 缺省 120000）。 */
-export declare function docChars(cfg: Record<string, any>): number;
-/** 单个文档交给多模态识别的内嵌图片/扫描页预算（显式传入优先，否则取 cfg.maxDocImages）。 */
-export declare function imageBudget(cfg: Record<string, any>, override?: number): number;

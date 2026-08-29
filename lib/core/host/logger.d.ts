@@ -6,8 +6,8 @@
  *   DSH_OMNIFILE_LOG_LEVEL=debug|info|warn|error
  *   （旧开关 DSH_OMNIFILE_DEBUG=1 兼容映射为 debug）
  *
- * 默认 warn：无配置时不刷屏（与旧 debugLog 仅 env 输出的行为一致）。
- * 所有 console / logger 输出统一前缀 LOG_PREFIX + 级别标签，便于 grep 定位。
+ * 默认 warn：无配置时不刷屏。所有 console / logger 输出统一前缀
+ * LOG_PREFIX + 级别标签，便于 grep 定位。
  */
 export declare const LOG_PREFIX = "[dsh-omnifile]";
 export declare const LOG_LEVELS: readonly ['debug', 'info', 'warn', 'error'];
@@ -27,8 +27,6 @@ export declare const logger: {
     warn(...args: unknown[]): void;
     error(...args: unknown[]): void;
 };
-/** 兼容旧调用点（debugLog 仅 debug 级别可见）。 */
-export declare function debugLog(...args: unknown[]): void;
 /**
  * 按配置/环境同步日志级别（live）：apply() 每次 getConfig() 时调用，
  * 使设置变更即刻生效；环境变量优先级最高（Linux 无 GUI 排障用）。

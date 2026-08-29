@@ -1,9 +1,10 @@
 /**
  * 客户端侧日志：与 host logger 同款 API（4 级 debug/info/warn/error）。
  *
- * 级别来源：客户端启动时请求 /api/omnifile/config 读取 cfg.logLevel（见 controller.loadLimits），
- * 通过 setLogLevel 同步；也可直接用 DSH_OMNIFILE_LOG_LEVEL 环境变量（不生效于浏览器）。
- * 默认 warn。所有输出统一前缀 LOG_PREFIX + 级别标签，便于在浏览器 DevTools Console 里 grep。
+ * 级别来源：客户端启动时请求 /api/omnifile/config 读取 host 已生效的
+ * effectiveLogLevel（含 DSH_OMNIFILE_LOG_LEVEL 环境变量在宿主侧的强制值），
+ * 通过 setLogLevel 同步（见 controller.loadLimits）。默认 warn。
+ * 所有输出统一前缀 LOG_PREFIX + 级别标签，便于在浏览器 DevTools Console 里 grep。
  */
 
 export const LOG_PREFIX = '[dsh-omnifile]'
@@ -26,11 +27,6 @@ function setLogLevel(level: unknown): void {
     currentLevel = normalizeLevel(level)
 }
 
-/** 读取当前生效级别。 */
-function getLogLevel(): LogLevel {
-    return currentLevel
-}
-
 function isLevelEnabled(level: LogLevel): boolean {
     return LEVEL_RANK[level] >= LEVEL_RANK[currentLevel]
 }
@@ -47,4 +43,4 @@ export const logger = {
     error(...args: unknown[]) { write('error', args) },
 }
 
-export { setLogLevel, getLogLevel, isLevelEnabled }
+export { setLogLevel }

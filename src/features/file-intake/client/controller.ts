@@ -3,7 +3,7 @@
  */
 import { SOURCE, KIND_IMAGE, KIND_DOC, KIND_TEXT, KIND_MEDIA, KIND_OTHER, MARKER_STATUS_OK, MARKER_STATUS_UNREADABLE, MARKER_STATUS_FAILED, markerText, sourcePathOf } from '../../../core/index.js'
 import { DEFAULT_LIMITS } from './constants.js'
-import { id, humanBytes, messageOf, isImageFile, basenameOf } from '../../../core/client/util.js'
+import { id, messageOf, isImageFile, basenameOf } from '../../../core/client/util.js'
 import { MENTION_APPEARANCE, MENTION_SOURCE, mentionPathOf } from '../../../core/client/mention.js'
 import { logger, setLogLevel } from '../../../core/client/logger.js'
 
@@ -17,7 +17,8 @@ function chipLabel(name: string): string {
     return s.slice(0, Math.max(1, max - 1)) + '…'
 }
 
-/** 客户端双端共用镜像（保持既有调用点形态）。 */
+/** 客户端 bundle 的双端共用元素镜像（client 入口会整体导出，保持既有调用点形态）。
+ *  仅作对齐 core 常量的客户端侧别名；改动 marker/kind 常量以 src/core/constants.ts 为唯一来源。 */
 const common = {
     SOURCE,
     KIND_IMAGE,
@@ -112,10 +113,6 @@ class OmnifileController {
     subscribe(fn: () => void): () => void {
         this.listeners.add(fn)
         return () => { this.listeners.delete(fn) }
-    }
-
-    snapshot(): number {
-        return this.revision
     }
 
     getSnapshot(): number {
@@ -750,4 +747,4 @@ class OmnifileController {
 }
 
 export type { OmnifileRecord }
-export { OmnifileController, common, humanBytes }
+export { OmnifileController, common }

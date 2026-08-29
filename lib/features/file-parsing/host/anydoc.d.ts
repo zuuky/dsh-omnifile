@@ -38,7 +38,7 @@ declare function describePdfFallback(cfg: Record<string, any>, filePath: string)
  * - 日志覆盖每个决策点（格式 / toDocument assets / toMarkdown 长度与错误 / 是否走扫描兜底 /
  *   每张图片落盘与识别结果），Linux 上跑一次即可从宿主线日【dsh-omnifile】定位问题。
  */
-declare function processDocument(ctx: any, cfg: Record<string, any>, cwd: string, filePath: string, fileName: string, limitImages?: number, onProgress?: (patch: {
+declare function processDocument(ctx: any, cfg: Record<string, any>, cwd: string, filePath: string, fileName: string, onProgress?: (patch: {
     stage: string;
     detail: string;
     done: number;

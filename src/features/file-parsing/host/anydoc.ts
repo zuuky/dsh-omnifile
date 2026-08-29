@@ -197,8 +197,6 @@ async function processDocument(
     cwd: string,
     filePath: string,
     fileName: string,
-    /* 已废弃：不再限制图片数量（保留参数仅为调用方签名兼容）。 */
-    limitImages?: number,
     onProgress?: (patch: { stage: string; detail: string; done: number; total: number }) => void,
 ): Promise<{ markdown: string; images: Array<Record<string, any>>; truncated: boolean; textError?: string }> {
     const imagesDir = uploadsImagesDir(cwd)

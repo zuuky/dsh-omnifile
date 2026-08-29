@@ -26,11 +26,6 @@ declare function tryUtf16NoBom(bytes: Uint8Array): string | null;
 declare function decodeText(bytes: Uint8Array): string;
 /** 极简 HTML → 可读文本：去掉 script/style，剥标签，还原常用实体并收拢空白。 */
 declare function htmlToText(raw: unknown): string;
-/** 截断长文本：超出 maxChars 时追加可读提示，返回 {body, truncated}。 */
-declare function truncateLong(raw: unknown, maxChars: number): {
-    body: string;
-    truncated: boolean;
-};
 /**
  * 判断文件内容是否更像二进制而非文本。
  * 修复说明：旧实现直接统计原始字节的“控制字符”占比（byte > 0x7e && byte < 0xa0），
@@ -51,4 +46,4 @@ declare function processText(ctx: any, cfg: Record<string, any>, cwd: string, fi
     images: never[];
     truncated: boolean;
 }>;
-export { countReplacement, decodeWith, utf32Decode, tryUtf16NoBom, decodeText, htmlToText, truncateLong, isBinaryish, processText, };
+export { countReplacement, decodeWith, utf32Decode, tryUtf16NoBom, decodeText, htmlToText, isBinaryish, processText, };
