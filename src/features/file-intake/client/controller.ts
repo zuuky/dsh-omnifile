@@ -17,6 +17,34 @@ function chipLabel(name: string): string {
     return s.slice(0, Math.max(1, max - 1)) + '…'
 }
 
+/** 由 occurrence（clipboard 坐标）推导每个 chip 在 DETECT 文本里的起止区间。
+ *  DSH 0.1.2 的 composer 探测文本里一个引用 chip 只占 1 个字符（U+FFFC，见会话输入机
+ *  $composerLayout：pushLeaf("chip", …, "￼", {clipboard 文本})），而 occurrence.offset/length
+ *  用的是 clipboard 坐标（clipboardStart/clipboardLength，含 @+label）。两者长度不同，
+ *  因此「紧跟第 N 个 chip 再插一个」时不能直接把 occurrence.offset+length 当探测偏移用
+ *  （首个 chip 在 offset=0 恰好一致；第二个起就会漂移 → selectSpan 越界 → 插入被拒，
+ *  表现为多文件只加进第一个）。这里按「clipboard = detect + Σ(每个 chip 的长度差)」精确换算。
+ */
+function detectSpanOfOccurrences(occurrences: any[]): { list: Array<{ occ: any; start: number; end: number }> } {
+    const sorted = (Array.isArray(occurrences) ? occurrences : [])
+        .filter(function (o: any) { return o !== null && typeof o === 'object' && typeof o.offset === 'number' })
+        .slice()
+        .sort(function (a: any, b: any) { return a.offset - b.offset })
+    const list: Array<{ occ: any; start: number; end: number }> = []
+    let clip = 0
+    let detect = 0
+    for (const occ of sorted) {
+        const off = Math.max(0, Number(occ.offset) || 0)
+        if (off > clip) detect += off - clip /* 前置文本在两种投影里等长 */
+        clip = off
+        list.push({ occ: occ, start: detect, end: detect + 1 })
+        detect += 1
+        const len = typeof occ.length === 'number' && occ.length > 0 ? occ.length : 1
+        clip += Math.max(1, len)
+    }
+    return { list: list }
+}
+
 /** 客户端 bundle 的双端共用元素镜像（client 入口会整体导出，保持既有调用点形态）。
  *  仅作对齐 core 常量的客户端侧别名；改动 marker/kind 常量以 src/core/constants.ts 为唯一来源。 */
 const common = {
@@ -255,30 +283,16 @@ class OmnifileController {
 
     /** 计算新 chip 的插入位置：始终放在输入区最前（正文之前）。
      *  已有本插件 chip 时紧跟最后一个 chip 之后（保持 chips 成组且顺序稳定），
-     *  没有则放在 draft 开头。返回 {start, draftRev}。 */
+     *  没有则放在 draft 开头。返回 {start, draftRev}——按 DSH 0.1.2 的
+     *  DETECT 坐标（chip = 1 个 U+FFFC）计算，见 detectSpanOfOccurrences。 */
     frontInsertSpan(input: any): { start: number; draftRev: number } {
         const snapshot = input.state.getSnapshot()
-        const occurrences = Array.isArray(snapshot.occurrences) ? (snapshot.occurrences as any[]) : []
-        const mine = occurrences.filter(function (o: any) {
-            return o && o.source === common.SOURCE && typeof o.offset === 'number'
-        })
-        const draft = String(snapshot.draft || '')
+        const { list } = detectSpanOfOccurrences(snapshot.occurrences)
         let start = 0
-        if (mine.length > 0) {
-            /* DSH 在草稿里把引用占位写成 `@` + label（长度 = label.length + 1），不是 1 个 U+FFFC。
-             * 上一版用 offset+1（假定占 1 字符占位符）在多文件连插时会把新 chip 插进上一个 chip
-             * 的文本内部：DSH 的 reconcile 会因此删掉旧 chip，最终草稿里只剩「@…」+ 一堆裸文件名，
-             * 且只有幸存的那个引用会进 serialize → 其余文件解析了却发不出去。
-             * 正确位置 = 最后一个本插件 chip 的区间末尾（offset+length），再跳过其后已存在的空格。 */
-            let end = -1
-            for (const o of mine) {
-                const chipEnd = o.offset + (typeof o.length === 'number' && o.length > 0 ? o.length : 1)
-                if (chipEnd > end) end = chipEnd
-            }
-            start = end
-            if (draft.charAt(start) === ' ') start += 1 /* 跳过已存在的分隔空格，避免双空格 */
+        for (const item of list) {
+            if (item.occ && item.occ.source === common.SOURCE) start = Math.max(start, item.end)
         }
-        return { start, draftRev: snapshot.draftRev }
+        return { start: start, draftRev: snapshot.draftRev }
     }
 
     async addNonImage(sessionId: string, input: any, file: File): Promise<string | null> {
@@ -594,26 +608,20 @@ class OmnifileController {
     remove(sessionId: string, occurrence: any): void {
         const input = this.inputFor(sessionId)
         if (input === undefined) return
-        if (input.state.getSnapshot().phase !== 'plain') return
         const snapshot = input.state.getSnapshot()
-        const current = snapshot.occurrences.find(function (o: any) {
-            return o.source === common.SOURCE && o.occurrenceId === occurrence.occurrenceId && o.ref === occurrence.ref
+        if (snapshot.phase !== 'plain') return
+        /* 由 occurrence（clipboard 坐标）换算本 chip 在 DETECT 文本里的区间（chip = 1 个 U+FFFC）。
+         * 旧实现直接用 occurrence.offset/length（clipboard 坐标）删草稿区间，在 0.1.2 的探测文本
+         * 里会删错位置（甚至删不掉）——「点 × 删不掉文件」。这里按 detect 坐标删 [start, end)。 */
+        const { list } = detectSpanOfOccurrences(snapshot.occurrences)
+        const target = list.find(function (item: any) {
+            return item.occ && item.occ.occurrenceId === occurrence.occurrenceId && item.occ.ref === occurrence.ref
         })
-        if (current === undefined) return
-        /* 移除必须删掉整个引用占位符 [offset, offset+length)（DSH 草稿里占位写成 `@`+label，
-         * length = label.length + 1）。旧实现只删 offset 处 1 个字符（@），会把文件名作为
-         * 纯文本残留在输入框里——「文件取消了，@ 没了但文件名还在」。 */
-        const recordForSpan = this.records.get(occurrence.ref)
-        let spanLen = typeof current.length === 'number' && current.length > 0 ? current.length : 0
-        if (spanLen <= 0 && recordForSpan !== undefined) {
-            /* 兜底：按插入时 chipLabel(name) 推算 @+label 长度。 */
-            spanLen = chipLabel(recordForSpan.name).length + 1
-        }
-        spanLen = Math.max(1, spanLen)
-        logger.debug('remove occurrence', { ref: occurrence.ref, offset: current.offset, length: current.length, spanLen })
+        if (target === undefined) return
+        logger.debug('remove occurrence', { ref: occurrence.ref, detectStart: target.start, detectEnd: target.end })
         const accepted = input.insertText('', {
-            start: current.offset,
-            end: current.offset + spanLen,
+            start: target.start,
+            end: target.end,
             draftRev: snapshot.draftRev,
         })
         if (!accepted) return

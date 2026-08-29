@@ -171,17 +171,24 @@ class OmnifileVariantAdapter extends LlmAdapter {
         const ref = block && block.attachment
         /* 确定性文件名：来源即 attachmentId 哈希，会话内可复现（同一附件复用同一落盘文件）。 */
         const hashBase = createHash('sha256').update(String(ref?.attachmentId ?? '')).digest('hex').slice(0, 16)
-        const ext = extnameOfMedia(ref?.mediaType || '')
-        const fileName = 'attachment-' + hashBase + ext
+        /* read_image 只收 PNG/JPEG/WebP/GIF：mediaType 派生的扩展名若不是可读图片就归一为 .png，
+         * 保证交给模型的路径永远以可读图片后缀结尾（.bmp/.avif/.img 会触发 read_image 报错）。 */
+        const readImageExt = /\.(png|jpe?g|webp|gif)$/i.test(extnameOfMedia(ref?.mediaType || ''))
+            ? extnameOfMedia(ref?.mediaType || '').toLowerCase()
+            : '.png'
+        const fileName = 'attachment-' + hashBase + readImageExt
         /* DSH 0.1.2-alpha.1 附件服务（AttachmentStore）接口重做：readImage 不在基类契约上，
-         * 新增 imageHostPath(ref)（宿主端规范化图片的绝对路径）与 readImageRequest(ref, policy)。
-         * 优先 imageHostPath 零拷贝直取路径；不可用时按 readImageRequest → readImage 链读取字节，
-         * 再写会话上传目录（模型可在工作区直接 read）。附件服务不可用时也绝不丢路径：
-         * 退到 TEMP 落盘，保证失败文本里始终有真实存在的绝对路径供模型 read_image。 */
+         * 新增 imageHostPath(ref)（宿主端附件对象绝对路径）与 readImageRequest(ref, policy)。
+         * imageHostPath 给出的是附件对象存储路径（<userData>/attachments/v1/objects/<dir>/<sha>，
+         * 通常不带扩展名，read_image 无法读）——只有它确实以可读图片后缀结尾才零拷贝直取；
+         * 否则按 readImageRequest → readImage 链读取字节，写一份带正确扩展名的本地副本（工作区
+         * uploads/images 或 TEMP），并把这份路径交给模型。附件服务不可用时也绝不丢路径。 */
         if (attachmentService !== undefined && typeof attachmentService.imageHostPath === 'function') {
             try {
                 const hostPath = attachmentService.imageHostPath(ref)
-                if (typeof hostPath === 'string' && hostPath !== '') return { path: hostPath }
+                if (typeof hostPath === 'string' && hostPath !== '' && /\.(png|jpe?g|webp|gif)$/i.test(hostPath)) {
+                    return { path: hostPath }
+                }
             } catch (e) { /* fall through to byte copy */ }
         }
         let storedData: Uint8Array | undefined = undefined

@@ -2,19 +2,56 @@
  * 功能块：文件接入（file-intake）客户端入口。
  *
  * 装配输入区两个槽位（文件 chip dock + 上传按钮）、全局拖拽/粘贴捕获、
- * 官方 @ 文件 mention 的采纳监听（omnifile 不再注册自己的 @ 源），并注入本功能块样式。
+ * 官方 @ 文件 mention 的采纳监听（omnifile 不再注册自己的 @ 源）、
+ * 本插件上传 chip（source '文件'）的输入触发器序列化器，并注入本功能块样式。
  */
 import { installStyles } from '../../../core/client/styles.js'
-import { OmnifileController } from './controller.js'
+import { OmnifileController, common } from './controller.js'
 import { installPasteAndDrag } from './dom.js'
 import { OmnifileDock, UploadButton } from './components.js'
+import { logger } from '../../../core/client/logger.js'
 import { css } from './styles.js'
 
 /** 本功能块样式（由组合根统一注入）。 */
 export { css }
 
+/** 给本插件上传 chip（source '文件'）注册序列化 codec：DSH 提交草稿时对每个引用 occurrence
+ *  调 inputTriggers.serializeReference(source, ref)，按 name 找到本源并调 codec.serialize。
+ *  0.1.2 自带 source 'reference'（官方 @file）序列化为原样 mention；我们的 '文件' 源需要自己的
+ *  codec（→ controller.serialize，产出「解析后保存路径：…」标记并等待解析完成）。
+ *  trigger 用 '#'（输入机里不会被触发），避免在 @ 菜单里再冒出一个「文件」组。 */
+function registerFileCodec(ctx: any, controller: OmnifileController): void {
+    const triggers = ctx.get('inputTriggers')
+    if (triggers === undefined || typeof triggers.registerSource !== 'function') {
+        logger.debug('inputTriggers 服务不可用，上传文件 chip 无法序列化（send 会报 no serializer for reference source）')
+        return
+    }
+    ctx.effect(function () {
+        return triggers.registerSource({
+            trigger: '#',
+            name: common.SOURCE,
+            order: 1000,
+            candidates: function () {
+                return Promise.resolve([])
+            },
+            codec: {
+                clipboardText: function (ref: string) {
+                    const record = controller.records.get(ref)
+                    return '[文件: ' + (record ? record.name : '附件') + ']'
+                },
+                serialize: function (ref: string, signal?: AbortSignal) {
+                    return controller.serialize(ref, signal)
+                },
+            },
+        })
+    }, 'dsh-omnifile: file reference codec')
+}
+
 function installFileIntake(ctx: any, controller: OmnifileController): void {
     ctx.effect(() => installStyles(css, 'file-intake'), 'dsh-omnifile: file-intake styles')
+
+    /* 上传 chip 的序列化 codec（DSH 0.1.2 需要，否则 send 报 no serializer for reference source "文件"）。 */
+    registerFileCodec(ctx, controller)
 
     /* 全局拖拽/粘贴文件捕获。 */
     installPasteAndDrag(ctx, controller)

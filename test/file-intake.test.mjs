@@ -256,19 +256,21 @@ test('发送提交后清理由"请勿重复点击"残留的提示', async () => 
 });
 
 /* ============ 8. 文件 chip 置顶（#3）：无论输入框有无文字，chip 都在最前 ============ */
-test('chip 位置：frontInsertSpan 始终返回正文之前的位置', () => {
+test('chip 位置：frontInsertSpan 始终返回正文之前（DETECT 坐标）的位置', () => {
     const b = bootClient()
     /* 输入框已有正文、无 chip → 插到最前（start=0） */
     const s1 = b.controller.frontInsertSpan({ state: { getSnapshot: () => ({ occurrences: [], draft: '你好 world', draftRev: 1 }) } })
     assert.equal(s1.start, 0, '无 chip 时插到正文最前')
-    /* 已有 chip @0 + 正文（"￼ hello"）→ 紧跟 chip 之后、正文之前 */
-    const s2 = b.controller.frontInsertSpan({ state: { getSnapshot: () => ({ occurrences: [{ source: '文件', offset: 0 }], draft: '￼ hello', draftRev: 2 }) } })
-    assert.equal(s2.start, 2, '已有 chip 时紧跟其后再插（正文之前）')
-    /* 多个 chip（"￼ ￼ hello"）→ 紧跟最后一个 chip */
-    const s3 = b.controller.frontInsertSpan({ state: { getSnapshot: () => ({ occurrences: [{ source: '文件', offset: 0 }, { source: '文件', offset: 2 }], draft: '￼ ￼ hello', draftRev: 3 }) } })
-    assert.equal(s3.start, 4, '紧跟最后一个 chip 之后')
+    /* 已有 1 个文件 chip（clipboard offset=0，length=4，如 '@报告'），detect 里占 1 个 U+FFFC
+     * → 下一个 chip 紧跟其后（detect 偏移 1，chip 区间 [0,1)） */
+    const s2 = b.controller.frontInsertSpan({ state: { getSnapshot: () => ({ occurrences: [{ source: '文件', offset: 0, length: 4 }], draft: '￼ hello', draftRev: 2 }) } })
+    assert.equal(s2.start, 1, '已有 1 个 chip 时紧跟其后（detect 坐标）')
+    /* 2 个文件 chip（detect '￼ ￼ hello'，clipboard '@ab @ab hello' → chip@clip0 与 chip@clip4）
+     * → 紧跟最后一个 chip（detect 偏移 3） */
+    const s3 = b.controller.frontInsertSpan({ state: { getSnapshot: () => ({ occurrences: [{ source: '文件', offset: 0, length: 3 }, { source: '文件', offset: 4, length: 3 }], draft: '￼ ￼ hello', draftRev: 3 }) } })
+    assert.equal(s3.start, 3, '紧跟最后一个 chip 之后（detect 坐标）')
     /* 其它来源（非本插件）不参与：仍插最前 */
-    const s4 = b.controller.frontInsertSpan({ state: { getSnapshot: () => ({ occurrences: [{ source: '其它', offset: 0 }], draft: '￼ hello', draftRev: 4 }) } })
+    const s4 = b.controller.frontInsertSpan({ state: { getSnapshot: () => ({ occurrences: [{ source: '其它', offset: 0, length: 3 }], draft: '￼ hello', draftRev: 4 }) } })
     assert.equal(s4.start, 0, '只看本插件 chip')
 });
 
@@ -314,8 +316,9 @@ test('chip 位置：addNonImage 在输入框已有文字时调用 insertReferenc
     }
     await b.controller.addNonImage('s1', customInput, new File(['x'], '报告.txt', { type: 'text/plain' }))
     assert.equal(calls.length, 1, 'insertReference 被调用一次')
-    /* 已有 chip @0（offset=0），正文从第 2 字符开始 → 新 chip 插在 offset=2（紧跟 chip、正文之前） */
-    assert.equal(calls[0].start, 2, '输入框已有文字时 chip 插到最前（正文之前）')
+    /* 已有 chip 在 detect 偏移 [0,1)（1 个 U+FFFC），正文从第 2 字符开始 →
+     * 新 chip 插在 detect 偏移 1（紧跟 chip、正文之前）；DSH 输入机在 0.1.2 用探测坐标。 */
+    assert.equal(calls[0].start, 1, '输入框已有文字时 chip 插到最前（正文之前，detect 坐标）')
     /* issue2 修复：chip 显示标签用短名（不超最长显示宽度），并带文件图标 appearance，避免 @+完整长文件名溢出 */
     assert.ok(calls[0].label && calls[0].label.length <= 24, 'chip label 被缩短：' + calls[0].label)
     assert.equal(calls[0].appearance, 'file', 'chip 渲染为文件图标引用')
@@ -365,32 +368,51 @@ test('chip 位置：输入框只有文字（无 chip）时上传 → insertRefer
     assert.equal(calls[0].draftRev, 3, '使用读取时的 draftRev 做 CAS')
 });
 
-/* ============ 多文件一次性添加：frontInsertSpan 用 chip 完整区间（offset+length）定位 ============ */
-/** 镜像 DSH 输入机 replaceSpanWithChip 语义的 fake input（写 `@`+label、补空格、相交即移除旧 chip、CAS draftRev）。 */
+/* ============ 多文件一次性添加：frontInsertSpan 用 DETECT 坐标（chip=1 个 U+FFFC）定位 ============ */
+/** 镜像 DSH 0.1.2 输入机的 fake input：
+ *  - detect 文本中 chip 占 1 个 U+FFFC；clipboard 文本中 chip 为 '@'+label（长度可大于 1）；
+ *  - occurrence.offset/length 是 clipboard 坐标（与 true DSH projection 一致）；
+ *  - insertReference 收到 DETECT span，写 '￼'，按其后是否有空格补一个分隔空格，并产生
+ *    clipboard 坐标的 occurrence（clip 偏移 = detect 偏移 + 之前所有 chip 的 (clipLen-1) 之和）。 */
 function dshLikeInput(initial = {}) {
-    let draft = initial.draft ?? ''
+    let detect = String(initial.detect ?? '')
     let draftRev = initial.draftRev ?? 0
-    let occurrences = Array.isArray(initial.occurrences) ? initial.occurrences.map((o) => ({ ...o })) : []
+    let chips = (Array.isArray(initial.occurrences) ? initial.occurrences.map((o) => ({ ...o })) : [])
     const listeners = new Set()
+    const occs = () => chips.map((c) => ({
+        source: c.source,
+        ref: c.ref,
+        occurrenceId: c.occurrenceId,
+        label: c.label,
+        appearance: c.appearance,
+        offset: c.clipOffset,
+        length: c.clipLen,
+    }))
     const state = {
-        getSnapshot: () => ({ occurrences: occurrences.map((o) => ({ ...o })), draft, draftRev, phase: 'plain' }),
+        getSnapshot: () => ({ occurrences: occs(), draft: detect, draftRev, phase: 'plain' }),
         subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn) },
     }
     const insertReference = (ref, span) => {
         if (span.draftRev !== draftRev) return false
-        const displayText = '@' + ref.label
-        const tail = draft.slice(span.end)
-        const gap = tail.length === 0 || tail[0] !== ' ' ? ' ' : ''
-        const inserted = displayText + gap
         const start = span.start
-        const end = span.end
-        occurrences = occurrences.filter((o) => {
-            const oEnd = o.offset + (o.length || 1)
-            return oEnd <= start || o.offset >= end + inserted.length
-        })
-        draft = draft.slice(0, start) + inserted + draft.slice(end)
-        occurrences = [...occurrences, { ref: ref.ref, source: '文件', occurrenceId: 'o' + (occurrences.length + 1), offset: start, length: displayText.length, label: ref.label }]
-            .sort((a, b) => a.offset - b.offset)
+        const clipText = '@' + ref.label
+        const clipLen = clipText.length
+        /* detect→clipboard：该位置之前所有 chip 各多占 (clipLen-1) 个 clipboard 字符 */
+        const before = chips.filter((c) => c.detectStart < start)
+        const clipOffset = start + before.reduce((sum, c) => sum + (c.clipLen - 1), 0)
+        const tail = detect.slice(start)
+        const gap = tail.length === 0 || tail[0] !== ' ' ? ' ' : ''
+        detect = detect.slice(0, start) + '￼' + gap + detect.slice(start)
+        chips = [...chips, {
+            ref: ref.ref,
+            source: '文件',
+            occurrenceId: 'o' + (chips.length + 1),
+            label: ref.label,
+            appearance: 'file',
+            detectStart: start,
+            clipOffset,
+            clipLen,
+        }].sort((a, b) => a.detectStart - b.detectStart)
         draftRev += 1
         publish()
         return true
@@ -399,8 +421,8 @@ function dshLikeInput(initial = {}) {
     return {
         state,
         insertReference,
-        get occurrences() { return occurrences },
-        get draft() { return draft },
+        get occurrences() { return occs() },
+        get draft() { return detect },
         notify() {},
         notices: { set() {} },
         addImages() {},
@@ -587,5 +609,46 @@ test('多文件上屏顺序：所有 chip 立即插入（不等 /process），/p
     /* 客户端并发闸：同时进行的 /process 不超过 3（其余等待） */
     assert.equal(started.length, 3, '并发闸：首批只发起 3 个 /process（其余排队等待）：' + started.length)
     assert.deepEqual(processOrder, ['process@1', 'process@2', 'process@3'], '排队先到先出')
+});
+
+/* ============ 移除 chip（×）：按 DETECT 坐标删掉对应 chip ============ */
+test('移除：remove 用 DETECT 坐标把目标 chip 从草稿删掉，并清除记录', async () => {
+    const removes = []
+    const b = bootClient()
+    /* 两个文件 chip：clipboard offset 0(length 4='@aa') 与 4(length 4='@bb')，detect '￼ ￼ xx' */
+    let snap = {
+        occurrences: [
+            { source: '文件', occurrenceId: 'o1', ref: 'r1', offset: 0, length: 4 },
+            { source: '文件', occurrenceId: 'o2', ref: 'r2', offset: 4, length: 4 },
+        ],
+        draft: '￼ ￼ xx',
+        draftRev: 7,
+        phase: 'plain',
+    }
+    b.controller.records.set('r1', { ref: 'r1', sessionId: 's1', name: 'aa.txt', kind: 'text', size: 1, status: 'done' })
+    b.controller.records.set('r2', { ref: 'r2', sessionId: 's1', name: 'bb.txt', kind: 'text', size: 1, status: 'done' })
+    const customInput = {
+        notify() {},
+        notices: { set() {} },
+        state: { getSnapshot: () => snap },
+        insertText(text, span) {
+            removes.push({ text, start: span.start, end: span.end, draftRev: span.draftRev })
+            snap = { ...snap, occurrences: snap.occurrences.filter((o) => o.occurrenceId !== 'o1'), draftRev: snap.draftRev + 1 }
+            return true
+        },
+    }
+    b.controller.ctx.get = (k) => {
+        if (k === 'conversation') return { input: { for: () => customInput } }
+        if (k === 'sessions') return { scope: () => ({}) }
+        return undefined
+    }
+    b.controller.remove('s1', { occurrenceId: 'o1', ref: 'r1' })
+    /* 目标 chip 的 DETECT 区间为 [0,1)（clipboard offset 0 → detect 偏移 0 的 1 个 U+FFFC） */
+    assert.equal(removes.length, 1, 'insertText 被调用一次')
+    assert.equal(removes[0].start, 0, '删除起点 = chip 的 detect 偏移')
+    assert.equal(removes[0].end, 1, '删除区间长度 = 1（detect 里 chip 只占 1 字符）')
+    assert.equal(removes[0].draftRev, 7, '用读取时的 draftRev')
+    assert.equal(b.controller.records.has('r1'), false, '被删 chip 的记录已清除')
+    assert.equal(b.controller.records.has('r2'), true, '其它 chip 的记录保留')
 });
 

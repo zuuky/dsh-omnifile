@@ -30,7 +30,7 @@ export function apply(ctx: any): void {
     installSettings(ctx)
 }
 
-export const inject = ['slots', 'sessions', 'conversation', 'uiConversation', 'remote']
+export const inject = ['slots', 'sessions', 'conversation', 'uiConversation', 'inputTriggers', 'remote']
 
 /* 兼容既有调用点：markerText/sourcePathOf 等双端共用能力（构建期内联后无需再拉取）。 */
 export { common, SOURCE }
