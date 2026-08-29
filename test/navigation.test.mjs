@@ -159,6 +159,9 @@ function bootNav(userCount) {
         requestAnimationFrame: (fn) => setTimeout(fn, 0),
         cancelAnimationFrame: (id) => clearTimeout(id),
         setTimeout, clearTimeout,
+        /* 浏览器全局：导航「beat」定位循环依赖 window.setInterval/clearInterval（vm 不默认提供）。 */
+        setInterval: () => 0,
+        clearInterval: () => {},
         getComputedStyle: (el) => ({ overflowY: el._overflowY }),
         WheelEvent: class { constructor(type, init) { this.type = type; this.deltaY = (init && init.deltaY) || 0; this.bubbles = !!(init && init.bubbles); this.cancelable = !!(init && init.cancelable) } },
         ResizeObserver: ResizeObserverStub,
