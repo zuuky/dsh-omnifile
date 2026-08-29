@@ -36,8 +36,6 @@ export declare const Config: z<Schemastery.ObjectS<{
     topP: z<number, number>;
     maxTokens: z<number, number>;
     describeCacheMax: z<number, number>;
-    listMaxFiles: z<number, number>;
-    listMaxDepth: z<number, number>;
     maxNameChars: z<number, number>;
     maxBatchFiles: z<number, number>;
     maxBatchImages: z<number, number>;
@@ -60,8 +58,6 @@ export declare const Config: z<Schemastery.ObjectS<{
     topP: z<number, number>;
     maxTokens: z<number, number>;
     describeCacheMax: z<number, number>;
-    listMaxFiles: z<number, number>;
-    listMaxDepth: z<number, number>;
     maxNameChars: z<number, number>;
     maxBatchFiles: z<number, number>;
     maxBatchImages: z<number, number>;
