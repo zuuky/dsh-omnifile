@@ -1,7 +1,7 @@
 {
   "name": "dsh-omnifile",
   "version": "0.1.0",
-  "description": "DSH 文件适配插件：拖拽/粘贴/点击多选/@ 选择本地文件，anydoc 解析文档、多模态模型识别图片（含内容哈希缓存），聊天内文件卡片与会话内消息导航，并为文本-only 主模型提供 omnifile-* 图像变体。",
+  "description": "DSH 文件适配插件：拖拽/粘贴/点击本地文件，复用官方 @file 选择文件（解析、识别组装 md），anydoc 解析文档、多模态模型识别图片（含内容哈希缓存），聊天内文件卡片展开/收缩、本地程序打开源文件，并为文本-only 主模型提供 omnifile-* 图像变体；面向 DSH 0.1.2-alpha.1。",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/host/index.d.ts",
@@ -50,7 +50,7 @@
   ],
   "license": "MIT",
   "engines": {
-    "dsh": ">=0.0.1"
+    "dsh": ">=0.1.2-alpha.1"
   },
   "dsh": {
     "bundle": {
