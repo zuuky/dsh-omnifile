@@ -4,6 +4,7 @@
  */
 import * as React from 'react'
 import { MARKER_STATUS_OK, MARKER_STATUS_UNREADABLE, MARKER_STATUS_FAILED, MARKER_UNKNOWN, MARKER_PREFIX, KIND_DOC, KIND_OTHER, sourcePathOf } from '../../../core/index.js'
+import { extractFileMentions, hasFileMention } from '../../../core/client/mention.js'
 import { basenameOf, textOf } from '../../../core/client/util.js'
 
 /* 聊天卡片定位标记（纯可读文本，无 token）。统一形态为一行：
@@ -27,24 +28,42 @@ rebuildParsers()
 /* 已生成卡片的消息防重：同一消息只建一次卡片节点（防御运行时对同一逻辑消息产生不同 id 的重复事件）。 */
 const startedCards = new Set<string>()
 
-/** 从消息正文提取「已解析文件」清单（保存路径/源文件/显示名/类别），按保存路径去重。 */
-function extractFiles(content: any): Array<{ name: string; kind: string; path: string; sourcePath?: string }> {
-    const files: Array<{ name: string; kind: string; path: string; sourcePath?: string }> = []
-    let m: RegExpExecArray | null
-    if (PARSE_RE === null) return files
-    PARSE_RE.lastIndex = 0
+/* ═══════════════════════════════════════════════════════════════
+ * 文件来源（两种）：
+ *  1) omnifile 自身上传/拖拽的标记行（marker，带「解析后保存路径：」前缀）；
+ *  2) DSH 官方 @ 文件（@file mention，source 'reference'/appearance 'file'）。
+ * 两者在同一张聊天卡片里并排展示；mention 的路径/类别由宿主 /mention 解析（resolveMention）。
+ * ═══════════════════════════════════════════════════════════════ */
+
+/** 从消息正文提取展示用文件清单。
+ *  marker 条目：{ name, kind, path, sourcePath }
+ *  mention 条目：{ name, mention }（路径/类别在渲染时经 resolveMention 解析）。 */
+function extractFiles(content: any): Array<{ name: string; kind?: string; path?: string; sourcePath?: string; mention?: string }> {
+    const files: Array<{ name: string; kind?: string; path?: string; sourcePath?: string; mention?: string }> = []
     const text = textOf(content)
     const seenPaths: Record<string, boolean> = {}
-    while ((m = PARSE_RE.exec(text)) !== null) {
-        const path = String(m[1] || '').trim()
-        if (path === '' || seenPaths[path]) continue
-        const statusTail = String(m[2] || '')
-        const parsed = statusTail.indexOf(MARKER_STATUS_OK) === 0
-        const sourcePath = sourcePathOf(statusTail)
-        /* 成功时保存路径即 <uploads>/<源文件名>.md，显示名还原自 md 文件名；失败路径为源文件。 */
-        const name = parsed ? basenameOf(path).replace(/\.md$/i, '') : basenameOf(path)
-        seenPaths[path] = true
-        files.push({ name: name || '文件', kind: parsed ? KIND_DOC : KIND_OTHER, path, sourcePath })
+    /* 1) marker 条目 */
+    if (PARSE_RE !== null) {
+        PARSE_RE.lastIndex = 0
+        let m: RegExpExecArray | null
+        while ((m = PARSE_RE.exec(text)) !== null) {
+            const path = String(m[1] || '').trim()
+            if (path === '' || seenPaths[path]) continue
+            const statusTail = String(m[2] || '')
+            const parsed = statusTail.indexOf(MARKER_STATUS_OK) === 0
+            const sourcePath = sourcePathOf(statusTail)
+            /* 成功时保存路径即 <uploads>/<源文件名>.md，显示名还原自 md 文件名；失败路径为源文件。 */
+            const name = parsed ? basenameOf(path).replace(/\.md$/i, '') : basenameOf(path)
+            seenPaths[path] = true
+            files.push({ name: name || '文件', kind: parsed ? KIND_DOC : KIND_OTHER, path, sourcePath })
+        }
+    }
+    /* 2) 官方 @ 文件 mention 条目（按 mention 去重） */
+    const seenMentions: Record<string, boolean> = {}
+    for (const f of extractFileMentions(text)) {
+        if (seenMentions[f.mention]) continue
+        seenMentions[f.mention] = true
+        files.push({ name: f.name || '文件', mention: f.mention })
     }
     return files
 }
@@ -52,6 +71,13 @@ function extractFiles(content: any): Array<{ name: string; kind: string; path: s
 /** 判断消息是否存在「已解析文件」标记（纯可读文本，无 token）。 */
 function hasParseMarker(content: any): boolean {
     return PARSE_MARKER_RE !== null && PARSE_MARKER_RE.test(textOf(content))
+}
+
+/** 判断消息是否应展示文件卡片：有解析标记或有官方 @ 文件 mention。 */
+function hasFileCard(content: any): boolean {
+    const text = textOf(content)
+    if (PARSE_MARKER_RE !== null && PARSE_MARKER_RE.test(text)) return true
+    return hasFileMention(text)
 }
 
 /** 构建聊天卡片视图节点。 */
@@ -75,4 +101,4 @@ function markStartedCard(messageId: string): boolean {
     return false
 }
 
-export { PARSE_STATUS_RE, PARSE_RE, PARSE_MARKER_RE, rebuildParsers, extractFiles, hasParseMarker, chatNode, markStartedCard, React }
+export { PARSE_STATUS_RE, PARSE_RE, PARSE_MARKER_RE, rebuildParsers, extractFiles, hasParseMarker, hasFileCard, chatNode, markStartedCard, React }

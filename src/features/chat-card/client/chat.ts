@@ -2,7 +2,7 @@
  * 聊天卡片（conversation chat.node）事件定义：用户消息上方展示已解析文件卡片。
  */
 import { FILES_ANCHOR_OFFSET } from './constants.js'
-import { chatNode, extractFiles, hasParseMarker, markStartedCard } from './parse.js'
+import { chatNode, extractFiles, hasFileCard, markStartedCard } from './parse.js'
 
 /* DSH 0.1.2-alpha.1 起事件带 surfaceOp 字段（追加型 append / 替代型 replacement）。
  * 只有追加型事件是可展示正文的来源（替代型如压缩检查点不应锚定卡片）。
@@ -21,7 +21,8 @@ function omnifileChatDefinition(): any {
         match: function (event: any) {
             if (event.type !== 'user/message') return null
             if (!isAppendSurfaceEvent(event)) return null
-            if (!hasParseMarker(event.data.content)) return null
+            /* 解析标记（上传/拖拽）+ 官方 @ 文件（@file mention）都锚定卡片。 */
+            if (!hasFileCard(event.data.content)) return null
             return { id: String(event.data.id), role: 'start' }
         },
         start: function (context: any, match: any, reader: any) {

@@ -71,8 +71,8 @@ export const Config = z.object({
     maxTokens: z.number().default(8192).description('多模态模型单次输出最大 token 数（默认 8192）'),
     /* 上限类参数（可在设置界面配置） */
     describeCacheMax: z.number().default(300).description('多模态识图结果缓存条数上限（LRU，默认 300）'),
-    listMaxFiles: z.number().default(2000).description('@ 文件选择器最多列出工作区文件数（默认 2000）'),
-    listMaxDepth: z.number().default(12).description('@ 文件选择器递归遍历最大深度（默认 12）'),
+    /* @ 文件选择功能已移交 DSH 官方（dsh-file-reference/@file 补全），
+     * 不再保留 listMaxFiles/listMaxDepth（官方实现自行管理列举上限）。 */
     maxNameChars: z.number().default(120).description('文件名清洗后的最大长度（固定 120，不提供修改）'),
     maxBatchFiles: z.number().default(20).description('单次上传文件总数上限（图片也是文件；默认 20）'),
     maxBatchImages: z.number().default(0).description('已废弃，改用 maxBatchFiles；0=未设置（保留兼容旧配置）'),

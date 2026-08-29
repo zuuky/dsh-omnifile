@@ -33,6 +33,10 @@ function installChatCard(ctx: any, controller: any): void {
                     loadParsed: function (sid: string, file: any) {
                         return controller.loadParsed(String(sid || sessionId), file)
                     },
+                    /* 官方 @ 文件 mention 解析（宿主 /mention：解析路径 + 后台识别组装 md）。 */
+                    resolveMention: function (sid: string, mention: string) {
+                        return controller.resolveMention(String(sid || sessionId), mention)
+                    },
                 }
             },
         }, OmnifileFilesCard)

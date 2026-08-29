@@ -86,7 +86,7 @@ function OmnifileSettings(props: any): any {
     const commit = function () {
         const target = draft || base
         const fields = ['providerRef', 'describePrompt', 'concurrency', 'temperature', 'maxTokens',
-            'listMaxFiles', 'listMaxDepth', 'maxBatchFiles', 'maxFileBytes', 'timeoutMs',
+            'maxBatchFiles', 'maxFileBytes', 'timeoutMs',
             'logLevel', 'pdfScan', 'pdfPython']
         const writes: Array<[string, any]> = fields
             .filter(function (key) {
@@ -270,8 +270,6 @@ function OmnifileSettings(props: any): any {
          * 文档图/文档字符不设限制由代码处理，文件名固定 120，均不在设置页显示） */
         React.createElement('div', { className: 'omnifile-cfg-grid' }, [
             numField('单文件 MB', 'maxFileBytes', 50 * 1024 * 1024, 1, 1, '单个上传文件大小上限（MB）', true),
-            numField('@ 列表文件数', 'listMaxFiles', 2000, 1, 100, '@ 文件选择器最多列出的工作区文件数'),
-            numField('@ 深度', 'listMaxDepth', 12, 1, 1, '@ 文件选择器递归遍历最大深度'),
             numField('单次上传文件数', 'maxBatchFiles', 20, 1, 1, '一次拖拽/粘贴/多选加入的文件总数上限（图片也是文件）'),
         ]),
         React.createElement('hr', { className: 'omnifile-cfg-divider' }),

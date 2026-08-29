@@ -6,8 +6,8 @@
  *   1. apply 不抛错、返回 disposer；
  *   2. settings.register 注册了 omnifile 命名空间；
  *   3. tools.register 注册了 dshomnifile 工具；
- *   4. 各功能块的 webServer 路由全部注册（common-js 1 + file-intake 2 + file-parsing 2
- *      + vision 1 + chat-card 2 + settings 2 = 10 条 exact 路由）。
+ *   4. 各功能块的 webServer 路由全部注册（common-js 1 + file-intake 2(save/mention)
+ *      + file-parsing 2 + vision 1 + chat-card 2 + settings 2 = 10 条 exact 路由）。
  */
 import { apply } from '../lib/index.js'
 

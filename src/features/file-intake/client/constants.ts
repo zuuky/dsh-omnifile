@@ -1,5 +1,5 @@
 /**
- * 功能块：文件接入（file-intake）客户端常量——UI 文案 / 默认限额 / @ 菜单上限。
+ * 功能块：文件接入（file-intake）客户端常量——UI 文案 / 默认限额。
  */
 /* UI 文案（集中收拢，避免改不全）。 */
 const LBL_CHIP_OPEN = '（点击预览）'
@@ -10,7 +10,5 @@ const DEFAULT_LIMITS = {
     maxBatchFiles: 20,
     progressPollMs: 400,
 }
-/* @ 候选菜单最多返回条数 */
-const CANDIDATE_LIMIT = 200
 
-export { LBL_CHIP_OPEN, LBL_ADD_FILES, DEFAULT_LIMITS, CANDIDATE_LIMIT }
+export { LBL_CHIP_OPEN, LBL_ADD_FILES, DEFAULT_LIMITS }

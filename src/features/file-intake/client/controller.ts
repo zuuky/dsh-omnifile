@@ -2,8 +2,9 @@
  * 客户端核心控制器：文件记录、上传/解析管线、chip 插入（始终置顶）、序列化与移除。
  */
 import { SOURCE, KIND_IMAGE, KIND_DOC, KIND_TEXT, KIND_MEDIA, KIND_OTHER, MARKER_STATUS_OK, MARKER_STATUS_UNREADABLE, MARKER_STATUS_FAILED, markerText, sourcePathOf } from '../../../core/index.js'
-import { DEFAULT_LIMITS, CANDIDATE_LIMIT } from './constants.js'
-import { id, humanBytes, messageOf, iconFor, isImageFile } from '../../../core/client/util.js'
+import { DEFAULT_LIMITS } from './constants.js'
+import { id, humanBytes, messageOf, isImageFile, basenameOf } from '../../../core/client/util.js'
+import { MENTION_APPEARANCE, MENTION_SOURCE, mentionPathOf } from '../../../core/client/mention.js'
 import { logger, setLogLevel } from '../../../core/client/logger.js'
 
 /** 输入框内 chip 的显示标签最大长度（字符）。DSH 会把引用的草稿文本写成 `@` + label，
@@ -53,8 +54,10 @@ class OmnifileController {
     records = new Map<string, OmnifileRecord>()
     listeners = new Set<() => void>()
     revision = 0
-    _fileCache = new Map<string, any>()
     _parsedCache = new Map<string, Promise<string>>()
+    /* 官方 @ 文件 mention 采纳缓存：sessionId|mention -> 解析信息（{name,kind,path,size,parsedPath,note?}）。
+     * 所选官方 @ 文件在草稿出现时即后台解析（保持旧的「选中即解析」体验），聊天卡片展开时直接复用。 */
+    _mentionRecords = new Map<string, any>()
     /* 发送锁：sessionId -> 当前“等待解析完成后发送”周期的 signal；用于防重复发送。 */
     _sendSignal = new Map<string, AbortSignal>()
     /* 客户端 /process 并发闸：限制同时进行的解析请求数，避免占满浏览器连接池，
@@ -82,7 +85,7 @@ class OmnifileController {
             })
             .then(function (json: any) {
                 const limits = json && json.ok === true ? json.limits : null
-                const cfg = json && json.ok === true ? json.config : null
+                const cfg = json && json.ok === true && json.config !== undefined && json.config !== null ? json.config : null
                 /* 优先用 host 已生效的级别（含 DSH_OMNIFILE_LOG_LEVEL 环境变量强制）；其次 cfg.logLevel。 */
                 const effLevel = cfg !== null && typeof cfg.effectiveLogLevel === 'string'
                     ? cfg.effectiveLogLevel
@@ -621,58 +624,89 @@ class OmnifileController {
         this.changed()
     }
 
-    source(): any {
+    /** 官方 @ 文件 mention 采纳：监听输入草稿中「reference/file」型引用（DSH 官方 @file 补全源），
+     *  解析为工作区真实文件并后台识别组装（保持旧的「选中即解析」体验）。返回取消订阅函数。
+     *  由 installFileIntake 按当前会话挂载（会话切换时重挂）。 */
+    watchMentions(sessionId: string): () => void {
         const controller = this
-        return {
-            trigger: '@',
-            name: common.SOURCE,
-            order: 1000,
-            candidates: function (projection: any, opts: any) {
-                const sessionId = projection && projection.sessionId
-                if (sessionId === undefined || sessionId === '') return Promise.resolve([])
-                return controller.listWorkspaceFiles(sessionId, opts && opts.query, opts && opts.signal)
-            },
-            onPick: function (pick: any) {
-                const candidate = pick && pick.candidate
-                if (candidate === undefined || candidate === null || typeof candidate.path !== 'string' || candidate.path === '') return undefined
-                const sessionId = pick.session && pick.session.sessionId
-                const ref = id()
-                const record: OmnifileRecord = {
-                    ref: ref,
-                    sessionId: sessionId,
-                    name: String(candidate.name || '文件'),
-                    path: candidate.path,
-                    kind: String(candidate.kind || 'other'),
-                    size: Number(candidate.size) || 0,
-                    status: 'ready',
-                    error: undefined,
-                }
-                controller.records.set(ref, record)
-                controller.changed()
-                logger.debug('onPick selected', { name: record.name, path: record.path, ref })
-                /* 选中即解析：工作区文件已有真实路径，立即后台 /process，发送时 serialize 会 await。 */
-                controller.startProcess(ref).catch(function () {})
-                /* @ 菜单关闭后会丢焦点：选中后自动把焦点还给输入框，便于继续输入。 */
-                controller.focusComposer()
-                return {
-                    insert: {
-                        source: common.SOURCE,
-                        ref: ref,
-                        /* chipLabel 缩短 + 文件图标：避免 DSH 草稿写入 `@`+超长完整文件名导致溢出/不换行 */
-                        label: chipLabel(record.name),
-                        appearance: 'file',
-                        clipboardText: '[文件: ' + record.name + ']',
-                    },
-                }
-            },
-            codec: {
-                clipboardText: (ref: string) => {
-                    const record = controller.records.get(ref)
-                    return '[文件: ' + (record ? record.name : '附件') + ']'
-                },
-                serialize: (ref: string, signal?: AbortSignal) => controller.serialize(ref, signal),
-            },
+        const input = this.inputFor(sessionId)
+        if (input === undefined || input.state === undefined || typeof input.state.subscribe !== 'function') {
+            return function () {}
         }
+        let active = true
+        const reconcile = function () {
+            if (!active) return
+            try {
+                const snapshot = input.state.getSnapshot()
+                const occs = snapshot && Array.isArray(snapshot.occurrences) ? snapshot.occurrences : []
+                for (const occurrence of occs) {
+                    if (occurrence === null || typeof occurrence !== 'object') continue
+                    if (occurrence.source !== MENTION_SOURCE || occurrence.appearance !== MENTION_APPEARANCE) continue
+                    const mention = typeof occurrence.ref === 'string' ? occurrence.ref : ''
+                    if (mention === '') continue
+                    const key = controller._mentionCacheKey(sessionId, mention)
+                    if (controller._mentionRecords.has(key)) continue
+                    controller.adoptMention(String(sessionId), mention).catch(function () {})
+                }
+            } catch (e) { /* 读取失败时静默跳过本轮 */ }
+        }
+        reconcile()
+        const off = input.state.subscribe(reconcile)
+        return function () {
+            active = false
+            try { off() } catch (e) { /* ignore */ }
+        }
+    }
+
+    /** 采纳一个官方 @ 文件：解析路径 + 后台识别（同名 md 新鲜则直接复用），结果缓存到 _mentionRecords。
+     *  返回 { name, kind, path, size, parsedPath?, note? }；路径无效/不可解析返回 undefined。 */
+    adoptMention(sessionId: string, mention: string): Promise<any> {
+        const controller = this
+        const key = this._mentionCacheKey(sessionId, mention)
+        const existing = this._mentionRecords.get(key)
+        if (existing !== undefined) return Promise.resolve(existing)
+        const pathInput = mentionPathOf(mention)
+        if (pathInput === null) return Promise.resolve(undefined)
+        const promise = (async () => {
+            const response = await fetch('/api/omnifile/mention', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ sessionId: sessionId, path: pathInput }),
+            })
+            const json = await response.json().catch(function () { return {} })
+            if (json === null || typeof json !== 'object' || json.ok !== true) return undefined
+            const info = {
+                mention: mention,
+                name: String(json.name || basenameOf(pathInput) || '文件'),
+                kind: String(json.kind || 'other'),
+                path: String(json.path || pathInput),
+                size: Number(json.size) || 0,
+                parsedPath: typeof json.parsedPath === 'string' && json.parsedPath !== '' ? json.parsedPath : undefined,
+                note: typeof json.note === 'string' && json.note !== '' ? json.note : undefined,
+            }
+            this._mentionRecords.set(key, info)
+            this.changed()
+            logger.debug('mention adopted', { mention, path: info.path, kind: info.kind, parsed: info.parsedPath !== undefined })
+            return info
+        })()
+        promise.catch(function () {
+            /* 失败不缓存，后续展开可重试。 */
+            if (controller._mentionRecords.get(key) === promise) controller._mentionRecords.delete(key)
+        })
+        this._mentionRecords.set(key, promise)
+        return promise
+    }
+
+    /** 聊天卡片 mention 解析入口：优先取已采纳/进行中的缓存，否则按需调宿主 /mention。 */
+    resolveMention(sessionId: string, mention: string): Promise<any> {
+        const cached = this._mentionRecords.get(this._mentionCacheKey(sessionId, mention))
+        if (cached !== undefined) return Promise.resolve(cached)
+        return this.adoptMention(sessionId, mention)
+    }
+
+    /** 会话+mention 唯一键（用于采纳缓存去重）。 */
+    _mentionCacheKey(sessionId: string, mention: string): string {
+        return String(sessionId || '') + '|' + String(mention || '')
     }
 
     async openPath(sessionId: string, path: string): Promise<void> {
@@ -712,53 +746,6 @@ class OmnifileController {
         /* 失败不缓存，再次展开可重试。 */
         promise.catch(function () { this._parsedCache.delete(key) }.bind(this))
         return promise
-    }
-
-    /** 工作区文件列表缓存：sessionId -> {at, files, inflight}，避免 @ 每次击键都请求宿主。 */
-    fileListing(sessionId: string, signal?: AbortSignal): Promise<any[]> {
-        const key = String(sessionId || '')
-        if (key === '') return Promise.resolve([])
-        const now = Date.now()
-        const cached = this._fileCache.get(key)
-        if (cached !== undefined && cached.inflight === undefined && now - cached.at < 15000) {
-            return Promise.resolve(cached.files)
-        }
-        const req = fetch('/api/omnifile/list?sessionId=' + encodeURIComponent(key), { signal: signal || undefined })
-            .then(function (r) {
-                return r.json()
-            })
-            .then(function (j: any) {
-                return j && j.ok === true && Array.isArray(j.files) ? j.files : []
-            })
-            .catch(function () {
-                return cached !== undefined && cached.inflight === undefined ? cached.files : []
-            })
-        const settled = req.then(function (files) {
-            this._fileCache.set(key, { at: Date.now(), files: files, inflight: undefined })
-            return files
-        }.bind(this))
-        this._fileCache.set(key, { at: now, files: cached !== undefined ? cached.files : [], inflight: settled })
-        return settled
-    }
-
-    /** @ 文件候选：按 query 子串（不区分大小写）过滤工作区文件列表，映射为菜单项。 */
-    listWorkspaceFiles(sessionId: string, query?: string, signal?: AbortSignal): Promise<any[]> {
-        const q = String(query || '').trim().toLowerCase()
-        return this.fileListing(sessionId, signal).then(function (files) {
-            const matched = q === '' ? files : files.filter(function (f: any) {
-                return String(f.rel || f.name || '').toLowerCase().indexOf(q) >= 0
-            })
-            return matched.slice(0, CANDIDATE_LIMIT).map(function (f: any) {
-                return {
-                    icon: iconFor(f.kind, f.name),
-                    name: f.name,
-                    description: String(f.rel || ''),
-                    path: f.path,
-                    kind: f.kind,
-                    size: f.size,
-                }
-            })
-        })
     }
 }
 

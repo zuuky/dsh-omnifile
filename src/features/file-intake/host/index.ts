@@ -1,21 +1,25 @@
 /**
- * 功能块：文件接入（file-intake）——宿主侧 /api/omnifile/{save,list} 路由。
+ * 功能块：文件接入（file-intake）——宿主侧 /api/omnifile/{save,mention} 路由。
  *
  * - /save：接收客户端上传的 base64 文件字节并落盘到 <workspace>/uploads/；
- * - /list：递归列出会话工作区文件（供输入框 @ 文件选择器）。
+ * - /mention：把 DSH 官方 @ 文件（@file 补全）选中的工作区路径解析为绝对路径，
+ *   并按「解析结果 {源文件名}.md 是否新鲜」决定复用或重新解析（图片走多模态识图）——
+ *   omnifile 不再注册自己的 @ 选择源，这里只承接官方 @ 选中后的「识别组装 md」流程。
  *
  * 注意：配置是 live 生效的，因此每个 handler 内部都要重新调用 getConfig()，
  * 不能把配置快照在注册期。
  */
 import fs from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { messageOf } from '../../../core/index.js'
 import { BASE64_INFLATE, MAX_SAVE_FALLBACK_BYTES } from '../../../core/host/config.js'
 import { fileKind, mimeFor } from '../../../core/host/extensions.js'
 import { readJsonBody, writeJson } from '../../../core/host/http.js'
 import { logger } from '../../../core/host/logger.js'
-import { sanitizeName, sessionCwd, uploadsDir } from '../../../core/host/paths.js'
-import { walkWorkspaceFiles } from './workspace.js'
+import { assertWorkspacePath, parsedMarkdownPath, sanitizeName, sessionCwd, uploadsDir, writeParsedMarkdown } from '../../../core/host/paths.js'
+import { describeImageCached } from '../../vision/host/describe.js'
+import { processDocument } from '../../file-parsing/host/anydoc.js'
+import { processText } from '../../file-parsing/host/text.js'
 
 /** 注册文件接入相关路由。getConfig 由组合根注入（每次请求读取当前生效配置）。 */
 export function registerFileIntake(ctx: any, getConfig: () => Record<string, any>): void {
@@ -77,24 +81,76 @@ export function registerFileIntake(ctx: any, getConfig: () => Record<string, any
         },
     }), 'dsh-omnifile.save')
 
-    /* @ 文件选择器：当前会话工作区文件清单（跳过噪声目录、限量限深）。 */
+    /* 官方 @ 文件（@file mention）解析：接受相对/绝对工作区路径，解析 → （必要/过期时）识别 → 返回 md 路径。
+     * 客户端在「选中 @ 文件」与「聊天卡片展开」两处调用；md 新鲜则直接复用，避免重复解析。 */
     ctx.effect(() => webServer.register({
         kind: 'exact',
-        path: '/api/omnifile/list',
+        path: '/api/omnifile/mention',
         handler: async (req: any, res: any) => {
             try {
-                const url = new URL(req.url, 'http://localhost')
-                const sessionId = url.searchParams.get('sessionId') ?? ''
+                const body = await readJsonBody(req)
+                const sessionId = typeof body.sessionId === 'string' ? body.sessionId : ''
+                const rawPath = typeof body.path === 'string' ? body.path.trim() : ''
+                if (sessionId === '' || rawPath === '') {
+                    return writeJson(res, 400, { ok: false, error: '参数不完整（sessionId/path）' })
+                }
                 const cwd = await sessionCwd(ctx, sessionId)
+                /* 相对路径按会话工作目录解析；绝对路径直接校验在工作区内。 */
+                const isAbsolute = /^[\\/]/.test(rawPath) || /^[A-Za-z]:[\\/]/.test(rawPath)
+                const target = assertWorkspacePath(cwd, isAbsolute ? rawPath : resolve(cwd, rawPath))
+                const stat = await fs.stat(target)
+                if (!stat.isFile()) {
+                    return writeJson(res, 200, { ok: false, code: 'not-a-file', error: '不是有效文件' })
+                }
+                const kind = fileKind(target)
+                const name = basename(target)
                 const cfg = getConfig()
-                const files = await walkWorkspaceFiles(cwd, {
-                    maxFiles: cfg.listMaxFiles,
-                    maxDepth: cfg.listMaxDepth,
+                let parsedPath: string | undefined = undefined
+                let note: string | undefined = undefined
+                if (kind === 'image' || kind === 'doc' || kind === 'text') {
+                    try {
+                        const mdPath = parsedMarkdownPath(cwd, target, name)
+                        const mdStat = await fs.stat(mdPath).catch(() => undefined)
+                        if (mdStat !== undefined && mdStat.isFile() && mdStat.mtimeMs >= stat.mtimeMs) {
+                            /* md 比源文件新 → 直接复用，不再重新识别/解析。 */
+                            parsedPath = mdPath
+                            logger.debug('mention reuse parsed md', { path: target, md: mdPath })
+                        } else {
+                            /* 需要解析：图片走多模态识图，文档走 anydoc，文本直接解码。 */
+                            if (kind === 'image') {
+                                const text = await describeImageCached(ctx, cfg, target)
+                                parsedPath = await writeParsedMarkdown(cwd, target, text, name)
+                            } else if (kind === 'doc') {
+                                const result = await processDocument(ctx, cfg, cwd, target, name)
+                                parsedPath = await writeParsedMarkdown(cwd, target, result.markdown, name)
+                            } else {
+                                const result = await processText(ctx, cfg, cwd, target, name)
+                                parsedPath = await writeParsedMarkdown(cwd, target, result.markdown, name)
+                            }
+                            logger.debug('mention parsed', { path: target, kind, md: parsedPath })
+                        }
+                    } catch (error) {
+                        /* 解析失败不致命：仍返回路径与原因，客户端卡片只展示「打开源文件」，不展开 md。 */
+                        parsedPath = undefined
+                        note = messageOf(error)
+                        logger.warn('mention parse failed', { path: target, kind, error: note })
+                    }
+                }
+                logger.info('mention ok', { path: target, kind, name, size: stat.size, parsed: parsedPath !== undefined })
+                return writeJson(res, 200, {
+                    ok: true,
+                    kind,
+                    name,
+                    path: target,
+                    size: stat.size,
+                    mtimeMs: stat.mtimeMs,
+                    parsedPath: parsedPath ?? null,
+                    ...(note !== undefined ? { note } : {}),
                 })
-                return writeJson(res, 200, { ok: true, files })
             } catch (error) {
-                return writeJson(res, 500, { ok: false, error: messageOf(error) })
+                logger.error('mention failed', { error: messageOf(error) })
+                return writeJson(res, 200, { ok: false, error: messageOf(error) || '无法解析该文件' })
             }
         },
-    }), 'dsh-omnifile.list')
+    }), 'dsh-omnifile.mention')
 }

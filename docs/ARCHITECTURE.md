@@ -26,7 +26,7 @@ src/
     markers.ts          消息标记组装与解析（markerText / sourcePathOf）
     util.ts             双端纯函数（messageOf）
     host/               宿主侧共享：config / extensions / http / limiter / logger / paths / progress
-    client/             客户端侧共享：styles（样式注入器）/ util
+    client/             客户端侧共享：styles（样式注入器）/ util / mention（官方 @file 解析辅助）
   host/                 宿主组合根（DSH 插件 apply 入口）
     index.ts            apply：注册设置、common.js 路由、各功能块 host 注册
     serve-common.ts     /api/omnifile/common.js 向后兼容路由
