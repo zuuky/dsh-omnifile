@@ -15,7 +15,8 @@ export default defineConfig({
             fileName: () => 'client.js',
         },
         rollupOptions: {
-            /* react / dsh-client-runtime 由 DSH ModuleLoader 的 require 解析；common.ts 构建期内联 */
+            /* react 由 DSH ModuleLoader 的 require 解析；common.ts 构建期内联
+             * （@deepseek-ai/dsh-client-runtime 自 0.1.2-alpha.1 拆包移除，不再外部化） */
             external: (id: string) => CLIENT_EXTERNAL.includes(id),
         },
     },

@@ -25,7 +25,7 @@ export const HOST_EXTERNAL = [
 /** 客户端外部化清单：只在 DSH ModuleLoader 中 require 的模块 */
 export const CLIENT_EXTERNAL = [
     'react',
-    '@deepseek-ai/dsh-client-runtime',
+    /* @deepseek-ai/dsh-client-runtime 自 DSH 0.1.2-alpha.1 起拆包移除，客户端不再 require */
 ]
 
 /**

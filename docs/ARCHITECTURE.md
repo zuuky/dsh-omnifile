@@ -99,7 +99,7 @@ export function install<Name>(ctx: any, deps): void
 | --- | --- | --- | --- |
 | host | `src/host/index.ts` | `lib/index.js` | Node ESM；外部依赖外部化；core 与功能块内联 |
 | common | `src/core/index.ts` | `lib/common.js` | 双端共用元素；`/api/omnifile/common.js` 供旧客户端 |
-| client | `src/client/index.ts` | `lib/client.js` | CJS ModuleLoader bundle；react/dsh-client-runtime 外部化；core 与功能块内联 |
+| client | `src/client/index.ts` | `lib/client.js` | CJS ModuleLoader bundle；react 外部化；core 与功能块内联 |
 
 - `vite.*.config.mts` 与 `build/shared.mjs` 位于仓库根/`build/`；
 - 类型声明由 `tsconfig.build.json` 输出（`lib/host/*.d.ts`、`lib/core/*.d.ts` 等）。

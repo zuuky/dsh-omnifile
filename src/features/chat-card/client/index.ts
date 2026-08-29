@@ -38,8 +38,11 @@ function installChatCard(ctx: any, controller: any): void {
         }, OmnifileFilesCard)
     })
 
-    ctx.inject(['conversationEvents'], function (scope: any) {
-        const events = scope && scope.get ? scope.get('conversationEvents') : undefined
+    /* 聊天事件定义：0.1.2-alpha.1 起 conversationEvents 服务并入 uiConversation 服务
+     * （uiConversation.events.register）；作用域 dispose 时自动注销。 */
+    ctx.inject(['uiConversation'], function (scope: any) {
+        const uiConversation = scope && scope.get ? scope.get('uiConversation') : undefined
+        const events = uiConversation && uiConversation.events
         if (events && typeof events.register === 'function') {
             events.register(omnifileChatDefinition())
         }

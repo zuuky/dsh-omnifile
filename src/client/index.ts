@@ -6,8 +6,11 @@
  *
  * 由 Vite 构建为 lib/client.js（DSH ModuleLoader 单文件 bundle）：
  *   window.__ModuleLoader__.load({ id: 'dsh-omnifile', factory: (require) => { ...CJS bundle... } })
- * external（require 解析）：react、@deepseek-ai/dsh-client-runtime；
+ * external（require 解析）：react（@deepseek-ai/dsh-client-runtime 自 0.1.2-alpha.1 起拆包移除）；
  * core 双端共用元素由构建期内联进本 bundle（与宿主同一份 TS 源码，单源）。
+ *
+ * DSH 0.1.2-alpha.1 适配：conversationEvents 服务已并入 uiConversation 服务
+ * （uiConversation.events.register），客户端不再依赖 dsh-client-runtime。
  */
 import { SOURCE } from '../core/index.js'
 import { installFileIntake } from '../features/file-intake/client/index.js'
@@ -27,7 +30,7 @@ export function apply(ctx: any): void {
     installSettings(ctx)
 }
 
-export const inject = ['slots', 'sessions', 'conversation', 'conversationEvents', 'remote']
+export const inject = ['slots', 'sessions', 'conversation', 'uiConversation', 'remote']
 
 /* 兼容既有调用点：markerText/sourcePathOf 等双端共用能力（构建期内联后无需再拉取）。 */
 export { common, SOURCE }

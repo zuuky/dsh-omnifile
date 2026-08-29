@@ -168,31 +168,54 @@ class OmnifileVariantAdapter extends LlmAdapter {
     }
 
     async materializeAsEvidence(block: any, attachmentService: any, cwd: string | undefined): Promise<{ path: string }> {
+        const ref = block && block.attachment
         /* 确定性文件名：来源即 attachmentId 哈希，会话内可复现（同一附件复用同一落盘文件）。 */
-        const hashBase = createHash('sha256').update(String(block.attachment?.attachmentId ?? '')).digest('hex').slice(0, 16)
-        const ext = extnameOfMedia(block.attachment?.mediaType || '')
+        const hashBase = createHash('sha256').update(String(ref?.attachmentId ?? '')).digest('hex').slice(0, 16)
+        const ext = extnameOfMedia(ref?.mediaType || '')
         const fileName = 'attachment-' + hashBase + ext
-        /* 优先写会话上传目录（模型可在工作区直接 read）；附件服务不可用时也绝不丢路径：
+        /* DSH 0.1.2-alpha.1 附件服务（AttachmentStore）接口重做：readImage 不在基类契约上，
+         * 新增 imageHostPath(ref)（宿主端规范化图片的绝对路径）与 readImageRequest(ref, policy)。
+         * 优先 imageHostPath 零拷贝直取路径；不可用时按 readImageRequest → readImage 链读取字节，
+         * 再写会话上传目录（模型可在工作区直接 read）。附件服务不可用时也绝不丢路径：
          * 退到 TEMP 落盘，保证失败文本里始终有真实存在的绝对路径供模型 read_image。 */
+        if (attachmentService !== undefined && typeof attachmentService.imageHostPath === 'function') {
+            try {
+                const hostPath = attachmentService.imageHostPath(ref)
+                if (typeof hostPath === 'string' && hostPath !== '') return { path: hostPath }
+            } catch (e) { /* fall through to byte copy */ }
+        }
+        let storedData: Uint8Array | undefined = undefined
+        if (attachmentService !== undefined) {
+            try {
+                if (typeof attachmentService.readImageRequest === 'function') {
+                    const version = await attachmentService.readImageRequest(ref, { maxPixels: 4194304, maxBytes: 4194304 }, undefined)
+                    const data = version && version.data
+                    if (data instanceof Uint8Array) storedData = data
+                }
+            } catch (e) { /* fall through */ }
+            if (storedData === undefined && typeof attachmentService.readImage === 'function') {
+                try {
+                    const stored = await attachmentService.readImage(ref)
+                    const data = stored && stored.data
+                    if (data instanceof Uint8Array) storedData = data
+                } catch (e) { /* fall through */ }
+            }
+        }
         const dirs: Array<{ label: string; dir: string }> = []
         if (typeof cwd === 'string' && cwd !== '') dirs.push({ label: 'workspace', dir: uploadsImagesDir(cwd) })
         const tmp = process.env.TEMP || process.env.TMP || '/tmp'
         dirs.push({ label: 'temp', dir: tmp })
-        let lastError: unknown = undefined
-        for (const { label, dir } of dirs) {
-            try {
-                if (attachmentService === undefined || typeof attachmentService.readImage !== 'function') {
-                    throw new Error('附件服务不可用')
+        let lastError: unknown = storedData === undefined ? new Error('附件服务不可用') : undefined
+        if (storedData !== undefined) {
+            for (const { dir } of dirs) {
+                try {
+                    await fs.mkdir(dir, { recursive: true })
+                    const path = join(dir, fileName)
+                    await fs.writeFile(path, Buffer.from(storedData))
+                    return { path }
+                } catch (error) {
+                    lastError = error
                 }
-                const stored = await attachmentService.readImage(block.attachment)
-                const storedData = stored?.data
-                if (!(storedData instanceof Uint8Array) && !Buffer.isBuffer(storedData)) throw new Error('无法读取附件图片字节')
-                await fs.mkdir(dir, { recursive: true })
-                const path = join(dir, fileName)
-                await fs.writeFile(path, Buffer.from(storedData))
-                return { path }
-            } catch (error) {
-                lastError = error
             }
         }
         /* 附件字节都读不到：仍返回一个可预期的路径占位（模型可据此知道图片来自该附件名）。 */
