@@ -96,23 +96,18 @@ export function parseProviderRef(providerRef: string): { provider: string; model
 }
 
 /**
- * 从中解析「provider 名」（adapter 注册名）。设置-模型目录里的 entry 用
- * {provider, displayName, settingsNs, settingsPath} 描述；settingsNs 是命名空间，
- * route 是 settingsPath[1]（pi-ai 的 providers/<route>）或 provider 本身（deepseek）。
+ * 解析「provider 名」= providerRef 的第二段（providerRef 格式 <ns>/<provider>/<model>，
+ * 该段本身就是多模态模型所在 provider/adapter 的注册名，是唯一权威来源）。
+ *
+ * 之前实现用 listConfigurableProviders 目录 find(settingsNs) 取首个 entry 再经
+ * settingsPath[1] 反查 route——目录里可能混入同命名空间下的其它内置路由（实测出现
+ * amazon-bedrock），find 误命中后 provider 被解析成错误 adapter →
+ * `no adapter registered for provider "amazon-bedrock"`（官方 NO_ADAPTER）与
+ * 直连查 providers.amazon-bedrock 无 baseURL。直接使用 parsed.provider 即可。
  */
-export function resolveProviderName(ctx: any, providerRef: string): string | null {
+export function resolveProviderName(_ctx: any, providerRef: string): string | null {
     const parsed = parseProviderRef(providerRef)
-    if (parsed === null) return null
-    const llm = ctx.get('llm')
-    if (llm === undefined || typeof llm.listConfigurableProviders !== 'function') return null
-    let directory: any[] = []
-    try { directory = llm.listConfigurableProviders() } catch { return null }
-    const ns = providerRef.split('/')[0]
-    const entry = (Array.isArray(directory) ? directory : []).find((e) => e && e.settingsNs === ns)
-    if (entry === undefined) return null
-    const settingsPath = Array.isArray(entry.settingsPath) ? entry.settingsPath : []
-    const route = settingsPath[1] ?? entry.provider ?? parsed.provider
-    return String(route || parsed.provider)
+    return parsed === null ? null : parsed.provider
 }
 
 /** 由 providerRef 解析当前生效的多模态调用参数（{provider, model}）。失败抛可操作错误。 */

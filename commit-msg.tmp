@@ -1,0 +1,15 @@
+fix(识图): provider 解析被目录反查误导——官方 NO_ADAPTER / 直连无 baseURL
+
+实测用户环境错误：`no adapter registered for provider "amazon-bedrock"`（官方 NO_ADAPTER）
++ `providers.amazon-bedrock 没有 baseURL`（直连兜底）。根因：
+
+resolveProviderName 用 listConfigurableProviders() 目录 find(settingsNs) 取首个 entry，
+再经 settingsPath[1] 反查 route；llm-pi-ai 命名空间目录里混入 pi-ai 内置 catalog 的
+amazon-bedrock 路由且排在 local-vision 前面 → provider 被解析成 amazon-bedrock →
+llm.stream 找不到 adapter、直连查 providers.amazon-bedrock 无配置 → 图片识别全失败。
+
+修复：providerRef 格式即 <ns>/<provider>/<model>，第二段就是 provider 名（唯一权威），
+resolveProviderName 直接返回 parsed.provider，不再做目录/ctx 反查（amazon-bedrock 不再误导）。
+
+同步：vision.test.mjs 更新该函数断言（含 amazon-bedrock 混入目录的回归用例）。
+验证：pnpm build + typecheck + 36 条 node:test 通过。

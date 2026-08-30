@@ -29,22 +29,23 @@ test('parseProviderRef：`<ns>/<provider>/<model>` → {provider, model}；非�
     assert.equal(parseProviderRef(undefined), null, 'undefined')
 })
 
-/* ============ 2. provider 名反查（settingsNs → route） ============ */
-test('resolveProviderName：settingsNs 匹配 entry 反查 route；无目录/未匹配回退 parsed.provider', () => {
-    const directory = [
+/* ============ 2. provider 名解析（providerRef 第二段即权威，不做目录反查） ============ */
+test('resolveProviderName：返回 providerRef 第二段；非法输入 null（回归：不因目录混入 amazon-bedrock 而解析错）', () => {
+    // 目录反查（settingsPath[1]）会被同命名空间下其它内置路由误导（曾把 local-vision 解析成
+    // amazon-bedrock → NO_ADAPTER）；现直接返回 parsed.provider，目录/ctx 均不参与。
+    const ctx = { get: (k) => k === 'llm' ? { listConfigurableProviders: () => [
         { provider: 'deepseek-official', displayName: 'DeepSeek', settingsNs: 'llm-deepseek', settingsPath: [] },
         { provider: 'vision', displayName: 'local-vision', settingsNs: 'llm-pi-ai', settingsPath: ['providers', 'vision'] },
-    ]
-    const ctx = { get: (k) => k === 'llm' ? { listConfigurableProviders: () => directory } : undefined }
+        { provider: 'amazon-bedrock', displayName: 'Bedrock', settingsNs: 'llm-pi-ai', settingsPath: ['providers', 'amazon-bedrock'] },
+    ] } : undefined }
 
-    // deepseek：settingsPath 空 → 回退 entry.provider
     assert.equal(resolveProviderName(ctx, 'llm-deepseek/deepseek-official/deepseek-v4-flash'), 'deepseek-official')
-    // pi-ai vision：settingsPath[1] = 'vision'
-    assert.equal(resolveProviderName(ctx, 'llm-pi-ai/vision/general-model'), 'vision')
-    // 未匹配 ns → null（由 resolveProvider 回退 parsed.provider）
-    assert.equal(resolveProviderName(ctx, 'unknown/ns/model'), null)
-    // llm 服务缺失 → null
-    assert.equal(resolveProviderName({ get: () => undefined }, 'a/b/c'), null)
+    // 即使目录里 amazon-bedrock 排在前，也返回 local-vision（ref 第二段权威）
+    assert.equal(resolveProviderName(ctx, 'llm-pi-ai/local-vision/general-model'), 'local-vision')
+    assert.equal(resolveProviderName(ctx, 'unknown/ns/model'), 'ns')
+    // ctx 无关（空 ctx 也能解析）
+    assert.equal(resolveProviderName({ get: () => undefined }, 'a/b/c'), 'b')
+    assert.equal(resolveProviderName(null, ''), null)
 })
 
 /* ============ 3. resolveProvider（cfg.providerRef → {provider, model}） ============ */
