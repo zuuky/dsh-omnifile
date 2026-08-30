@@ -301,9 +301,9 @@ export function registerRoutes(ctx: any, getConfig: () => Record<string, any>): 
                 const message = typeof body.message === 'string' ? body.message : ''
                 const data = (body.data && typeof body.data === 'object') ? body.data : undefined
                 const line = '[omnifile-client] ' + message + (data !== undefined ? ' ' + JSON.stringify(data).slice(0, 600) : '')
-                if (level === 'warn') logger.warn(line)
-                else if (level === 'error') logger.error(line)
-                else logger.info(line)
+                /* 一律以 warn 落盘：宿主按 omnifile logLevel(warn) 过滤 info，排查需要轨迹可见。 */
+                if (level === 'error') logger.error(line)
+                else logger.warn(line)
                 return writeJson(res, 200, { ok: true })
             } catch {
                 return writeJson(res, 200, { ok: true })

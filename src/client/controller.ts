@@ -78,35 +78,19 @@ class OmnifileController {
     _processRunning = 0
     _processWaiters: Array<() => void> = []
     limits = Object.assign({}, DEFAULT_LIMITS)
-    /** 官方 composer 输入锁（conversation.blocks，ComposerBlockRegistry）：解析中锁定发送/输入。 */
-    blocks: any = undefined
-    _lockedSessions = new Set<string>()
 
     constructor(ctx: any) {
         this.ctx = ctx
-        try {
-            this.blocks = ctx && typeof ctx.get === 'function' ? ctx.get('conversation')?.blocks : undefined
-        } catch { this.blocks = undefined }
         this.loadLimits()
     }
 
-    /** 方案 B：只要有「未解析完成」的文件，锁定该会话输入（发送/回车被官方禁用，草稿完整保留），
-     *  全部解析完成（done/error/移除）后自动解锁。reason 会作为输入框 placeholder 展示。 */
-    refreshSendLocks(): void {
-        const blocks = this.blocks
-        if (blocks === undefined || typeof blocks.set !== 'function') return
-        const sids = new Set<string>()
-        for (const r of this.records.values()) { if (typeof r.sessionId === 'string' && r.sessionId !== '') sids.add(r.sessionId) }
-        for (const sid of sids) {
-            const pending = [...this.records.values()]
-                .filter((r) => r.sessionId === sid && r.status !== 'done' && r.status !== 'error')
-            if (pending.length > 0) {
-                blocks.set(sid, { reason: '文件解析中：全部解析完成后才能发送（输入已锁定，草稿保留）' })
-                this._lockedSessions.add(sid)
-            } else if (this._lockedSessions.delete(sid)) {
-                try { blocks.set(sid, undefined) } catch { /* ignore */ }
-            }
+    /** 方案 B''（只锁发送）：会话是否存在「未解析完成」的文件（发送应被拦截）。 */
+    hasPendingFiles(sessionId: string): boolean {
+        if (typeof sessionId !== 'string' || sessionId === '') return false
+        for (const r of this.records.values()) {
+            if (r.sessionId === sessionId && r.status !== 'done' && r.status !== 'error') return true
         }
+        return false
     }
 
     loadLimits(): void {
@@ -156,7 +140,6 @@ class OmnifileController {
 
     changed(): void {
         this.revision += 1
-        this.refreshSendLocks()
         for (const fn of this.listeners) {
             try { fn() } catch { /* ignore */ }
         }

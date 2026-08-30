@@ -47,7 +47,7 @@ function OmnifileDock(props: any): any {
     const parsingNow = Array.from(controller.records.values()).filter((r) => r.sessionId === props.sessionId && r.status !== 'done' && r.status !== 'error').length
     const lockHintRow = parsingNow > 0 && !sendIntentActive
         ? React.createElement('div', { className: 'omnifile-lockhint', role: 'status' },
-            '🔒 文件解析中，发送已锁定：全部解析完成后自动解锁（此期间输入框只读、草稿保留；可点文件 × 移除以提前解锁）')
+            '🔒 文件解析中，发送已锁定：全部解析完成后自动解锁（输入框仍可编辑；可点文件 × 移除以提前解锁）')
         : null
     const locked = !!(props.input && props.input.phase !== 'plain')
     return React.createElement('div', { className: 'omnifile-dock', role: 'status', 'aria-label': '已附加文件' },
@@ -186,6 +186,74 @@ function installPasteAndDrag(ctx: any, controller: OmnifileController): void {
     }, 'dsh-omnifile: paste & drop capture')
 }
 
+/** 方案 B''：只锁发送（输入框保持可编辑）。解析未完成时：
+ *  1) Enter 在 composer textarea 上被拦截（capture 阶段 preventDefault，官方 keymap 不再提交）；
+ *  2) composer 发送按钮被禁用（MutationObserver 轮询，aria/title/text 含「发送/Send」）。 */
+function installSendLock(ctx: any, controller: OmnifileController): () => void {
+    if (typeof document === 'undefined') return () => {}
+    let disposed = false
+
+    /* 1) Enter 拦截 */
+    const onKeyDown = (e: any) => {
+        if (disposed) return
+        if (e.key !== 'Enter' || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return
+        const target: any = e.target
+        if (!(target && target.tagName === 'TEXTAREA')) return
+        if (!(target.closest && target.closest('[data-composer-card]'))) return
+        if (e.isComposing === true || e.keyCode === 229) return
+        const sessionId = controller.currentSessionId()
+        if (sessionId === undefined || !controller.hasPendingFiles(sessionId)) return
+        e.preventDefault()
+        e.stopPropagation()
+        if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation()
+    }
+
+    /* 2) 发送按钮禁用 */
+    const SEND_HINT = /发送|send/i
+    const applyButtonDisabled = () => {
+        if (disposed || typeof document === 'undefined') return
+        let sessionId: string | undefined
+        try { sessionId = controller.currentSessionId() } catch { /* ignore */ }
+        const locked = sessionId !== undefined && controller.hasPendingFiles(sessionId)
+        const cards = Array.from(document.querySelectorAll('[data-composer-card]'))
+        for (const card of cards) {
+            const buttons = Array.from(card.querySelectorAll('button'))
+            for (const btn of buttons) {
+                const aria = String((btn as any).getAttribute?.('aria-label') || '')
+                const title = String((btn as any).getAttribute?.('title') || '')
+                const textContent = String((btn as any).textContent || '')
+                if (SEND_HINT.test(aria + ' ' + title + ' ' + textContent)) {
+                    if (locked && !(btn as any).disabled) {
+                        (btn as any).disabled = true
+                        ;(btn as any).setAttribute('data-omnifile-send-locked', '1')
+                    } else if (!locked && (btn as any).getAttribute?.('data-omnifile-send-locked')) {
+                        ;(btn as any).disabled = false
+                        ;(btn as any).removeAttribute('data-omnifile-send-locked')
+                    }
+                }
+            }
+        }
+    }
+    const observer = typeof MutationObserver === 'function'
+        ? new MutationObserver(() => { applyButtonDisabled() })
+        : undefined
+
+    document.addEventListener('keydown', onKeyDown, true)
+    if (observer !== undefined) {
+        observer.observe(document.documentElement, { childList: true, subtree: true })
+    }
+    applyButtonDisabled()
+    const tick = setInterval(applyButtonDisabled, 800)
+
+    return () => {
+        disposed = true
+        document.removeEventListener('keydown', onKeyDown, true)
+        if (observer !== undefined) observer.disconnect()
+        clearInterval(tick)
+        applyButtonDisabled()
+    }
+}
+
 /** 给本插件上传 chip（source 文件）注册 inputTriggers codec：提交期官方 sinkSerialized
  *  对每个 occurrence await inputTriggers.serializeReference(source, ref, signal) →
  *  调 codec.serialize（→ controller.serialize），返回 marker 文本并等待解析完成。 */
@@ -216,6 +284,7 @@ function registerFileCodec(ctx: any, controller: OmnifileController): void {
 export function installIntake(ctx: any, controller: OmnifileController): void {
     registerFileCodec(ctx, controller)
     installPasteAndDrag(ctx, controller)
+    ctx.effect(() => installSendLock(ctx, controller), 'dsh-omnifile: send lock')
 
     ctx.slots.inject('conversation.input.dock', function () {
         return ctx.slots.register({
