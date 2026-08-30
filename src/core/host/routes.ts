@@ -10,6 +10,7 @@
  *   models    「设置-模型」可枚举的多模态模型目录（设置页下拉）
  */
 import fs from 'node:fs/promises'
+import os from 'node:os'
 import { spawn } from 'node:child_process'
 import { basename, join } from 'node:path'
 import { messageOf } from '../index.js'
@@ -22,6 +23,9 @@ import { progressStore, setProgress, clearProgress } from './progress.js'
 import { processFile } from './parse.js'
 import { describeImageCached, resolveProvider } from './vision.js'
 import { enumerateModels } from './models.js'
+
+/** client 遥测落盘路径（绝对可见；插件 logger 不进 DSH 日志文件，故直接写临时 JSONL）。 */
+const TELEMETRY_LOG = join(os.tmpdir(), 'dsh-omnifile-client.jsonl')
 
 /** 解析进行中的取消注册表：token → AbortController。 */
 const cancellations = new Map<string, AbortController>()
@@ -300,8 +304,11 @@ export function registerRoutes(ctx: any, getConfig: () => Record<string, any>): 
                 const level = typeof body.level === 'string' ? body.level : 'info'
                 const message = typeof body.message === 'string' ? body.message : ''
                 const data = (body.data && typeof body.data === 'object') ? body.data : undefined
+                /* 双路：logger（可能不落盘）+ 直接写固定 JSONL 文件（排障必见）。 */
+                try {
+                    await fs.appendFile(TELEMETRY_LOG, JSON.stringify({ time: Date.now(), level, message, data }) + '\n', 'utf8')
+                } catch { /* ignore */ }
                 const line = '[omnifile-client] ' + message + (data !== undefined ? ' ' + JSON.stringify(data).slice(0, 600) : '')
-                /* 一律以 warn 落盘：宿主按 omnifile logLevel(warn) 过滤 info，排查需要轨迹可见。 */
                 if (level === 'error') logger.error(line)
                 else logger.warn(line)
                 return writeJson(res, 200, { ok: true })

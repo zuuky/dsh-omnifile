@@ -274,7 +274,10 @@ function registerFileCodec(ctx: any, controller: OmnifileController): void {
                     const record = controller.records.get(ref)
                     return record ? '[文件: ' + record.name + ']' : '[文件]'
                 },
-                serialize: (ref: string, signal?: AbortSignal) => controller.serialize(ref, signal),
+                serialize: (ref: string, signal?: AbortSignal) => {
+                    controller.report('info', 'codec-serialize-called', { ref })
+                    return controller.serialize(ref, signal)
+                },
             },
         })
     }, 'dsh-omnifile: file reference codec')

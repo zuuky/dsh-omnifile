@@ -123,7 +123,7 @@ class OmnifileController {
     }
 
     /** 遥测：把 client 链路关键事件上报宿主日志（/api/omnifile/log），排障定位用。 */
-    private report(level: 'info' | 'warn' | 'error', tag: string, detail?: Record<string, any>): void {
+    report(level: 'info' | 'warn' | 'error', tag: string, detail?: Record<string, any>): void {
         try {
             if (typeof fetch !== 'function') return
             fetch('/api/omnifile/log', {
