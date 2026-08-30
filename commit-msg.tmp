@@ -1,0 +1,19 @@
+fix(发送链路): serialize 在提交后误用当前 occurrences 判「文件被移除」，导致 marker 被删、消息为空、发送被拒
+
+用户现象（持续多轮）：解析完成后发送，用户气泡上方始终没有文件信息。
+
+实证：本次遥测（%TEMP%\dsh-omnifile-client.jsonl）显示 codec-serialize-called →
+send-start → waitSessionParsed(process-done) → send-wait-done 全部正常，但会话里从未出现
+带 marker 的 user/message。
+
+根因（src/client/controller.ts serialize 行 464-470）：等待解析完成后，用
+`inputFor(sid).state.getSnapshot().occurrences` 判断「文件是否在本次周期被移除」——但官方
+detached 提交在 sinkSerialized 之后立刻 commit-draft，把 chip 从编辑器草稿移除，
+此刻当前投影 occurrences 恒为空 → `!occs.some(文件芯片)` 恒为真 → serialize 恒返回 ''
+→ 官方 out = draft + '' （draft 仅含 chip 占位被剥离后为空）→ 发送空消息被官方拒绝 →
+无 user/message、无卡片。
+
+修复：改为按记录是否存在（仅 remove() 会删除 records 记录）判断，记录仍在即正常返回
+marker；并补 send-marker 遥测（ok/unreadable/failed）便于后续取证。
+
+回归测试：新增「提交后 occurrences 清空时 serialize 仍返回成功 marker」，39 条全部通过。

@@ -461,9 +461,10 @@ class OmnifileController {
         const fresh = this.records.get(ref)
         const json = fresh === undefined ? null : (fresh._result ?? null)
         this.report('info', 'send-wait-done', { sessionId: sid, ref, status: fresh ? fresh.status : 'gone', refsAtSend: refsAtSend.length })
-        /* 文件在本周期内被移除：仅丢弃其标记，不取消发送。 */
-        const occs = this.inputFor(sid)?.state?.getSnapshot()?.occurrences
-        if (Array.isArray(occs) && !occs.some((o: any) => o && o.source === SOURCE && o.ref === ref)) {
+        /* 文件在本周期内被移除（仅 remove() 会删记录）：丢弃其标记，不取消发送。
+         * 注意：不能按「当前投影 occurrences」判断——官方 detached 提交已 commit-draft 把 chip
+         * 从编辑器移除，此刻 occurrences 恒为空，按它判断会把每个 marker 都误删（消息变空、发送被拒）。 */
+        if (fresh === undefined) {
             if (record.awaitingSend) { record.awaitingSend = false; this.changed() }
             this.releaseSendIntent(sid, signal, waitCtl)
             return ''
@@ -473,10 +474,14 @@ class OmnifileController {
         if (json !== null && json.ok === true) {
             const p = (typeof json.parsedPath === 'string' && json.parsedPath !== '') ? json.parsedPath : record.path
             if (json.kind === 'other') {
-                return markerText(p, { ok: MARKER_STATUS_UNREADABLE, note: json.note || '' }) + '\n'
+                const marker = markerText(p, { ok: MARKER_STATUS_UNREADABLE, note: json.note || '' }) + '\n'
+                this.report('info', 'send-marker', { ref, ok: 'unreadable', path: record.path })
+                return marker
             }
+            this.report('info', 'send-marker', { ref, ok: 'ok', path: record.path })
             return markerText(p, { ok: MARKER_STATUS_OK, source: record.path }) + '\n'
         }
+        this.report('info', 'send-marker', { ref, ok: 'failed', error: (record.error || '').slice(0, 120) })
         return markerText(record.path, { ok: MARKER_STATUS_FAILED, note: record.error || '' }) + '\n'
     }
 

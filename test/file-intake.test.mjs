@@ -57,6 +57,20 @@ test('serialize：处理中等待，完成后返回成功 marker、解除等待�
     assert.equal(b.controller.records.get('rA').awaitingSend, false, '解析完成后解除等待态')
 })
 
+/* ============ 1b. serialize：提交后投影 occurrences 已空（官方 commit-draft 清掉了 chip），记录仍在仍返回 marker ============ */
+test('serialize：occurrences 清空（提交后状态）时仍返回成功 marker（回归：不得误判文件被移除）', async () => {
+    const { b, gates } = bootWithProcess()
+    seedRecord(b, 'rA1')
+    const signal = new AbortController().signal
+    const p = b.controller.serialize('rA1', signal)
+    b.occurrences = [] // 模拟官方 commit-draft 已把 chip 从投影移除（旧实现此处误返回空，消息变空、发送被拒）
+    gates.forEach((g) => g())
+    const marker = await p
+    assert.ok(/^解析后保存路径：/.test(marker), '返回成功 marker：' + marker)
+    assert.ok(marker.includes('完整内容见上方文件卡片'), '含成功状态词')
+    assert.equal(b.controller.records.get('rA1').status, 'done', '记录进入 done')
+})
+
 /* ============ 2. serialize：解析失败返回失败 marker ============ */
 test('serialize：/process 失败返回失败 marker 并记录 error', async () => {
     const { b, gates } = bootWithProcess({ ok: false, error: '多模态模型请求失败 HTTP 401' })
