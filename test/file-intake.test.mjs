@@ -123,7 +123,8 @@ test('dock：处理中显示 chip + 解析进度；点发送显示「正在解�
     b.dock({ controller: b.controller, input: { occurrences: b.occurrences, phase: 'plain' }, openPath: () => {}, remove: () => {} })
     const sw = els(b.elements, 'omnifile-sendwait')
     assert.equal(sw.length, 1, '发送中显示进度行')
-    assert.ok(/正在解析文件 0\/1/.test(textOf(sw[0])) && /识别内嵌图片 3\/5/.test(textOf(sw[0])), '进度行内容：' + textOf(sw[0]))
+    assert.ok(/正在解析文件 0\/1/.test(textOf(sw[0])), '进度行计数：' + textOf(sw[0]))
+    assert.ok(/解析完成后自动发送/.test(textOf(sw[0])), '含自动发送提示：' + textOf(sw[0]))
 
     // 完成后进度行消失
     rec.status = 'done'

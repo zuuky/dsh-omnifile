@@ -9,6 +9,8 @@ export const css = [
     '.omnifile-sendwait{box-sizing:border-box;width:100%;display:flex;align-items:center;gap:8px;padding:8px 12px;border:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.12));border-radius:10px;background:var(--dsw-specific-tip,rgba(128,128,128,.08));font-size:12px;line-height:1.6;color:var(--dsw-alias-label-secondary,#666);}',
     '.omnifile-sendwait-icon{flex:none;font-size:13px;line-height:1;}',
     '.omnifile-sendwait-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:auto;}',
+    '.omnifile-sendwait-cancel{flex:none;padding:2px 8px;border:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.12));border-radius:6px;background:transparent;color:var(--dsw-alias-state-error-primary,#d03050);font-size:12px;line-height:1.6;cursor:pointer;}',
+    '.omnifile-sendwait-cancel:hover{background:var(--dsw-specific-tip,rgba(128,128,128,.12));}',
     '.omnifile-chip{box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;max-width:260px;height:30px;padding:0 6px 0 8px;border:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.12));border-radius:10px;background:var(--dsw-specific-tip,rgba(128,128,128,.08));font-size:12px;line-height:1;color:var(--dsw-alias-label-primary,#222);}',
     '.omnifile-chip[data-status="error"]{border-color:var(--dsw-alias-state-error-primary,#d03050);}',
     '.omnifile-chip-icon{flex:none;font-size:14px;line-height:1;}',

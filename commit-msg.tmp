@@ -1,0 +1,12 @@
+feat(发送锁 UI): dock 发送等待行加「取消发送」按钮；抽 cancelSendIntent 复用
+
+官方 detached 提交在 Enter 时立即清除草稿（chip 消失），等待自动发送期间「再按回车取消」
+不可达——把取消入口放到 dock 发送等待行：显示「正在解析文件 x/y（解析完成后自动发送；点右侧
+按钮取消）」，全解析完成后意图释放前显示「即将自动发送...」；按钮调用 cancelSendIntent
+（与 serialize 新提交取消分支共用清理逻辑：abort 等待、清 _sendSignal/_sendControllers、
+解除 awaitingSend）。
+
+dock 渲染条件修正：有未完成文件（waiting>0）或意图仍激活且有待发送记录时才显示进度行，
+避免 _waitNotified 残留导致「完成后进度行不消失」。
+
+验证：pnpm build + typecheck + 36 条 node:test 通过。

@@ -386,14 +386,7 @@ class OmnifileController {
         if (existingSig !== undefined && existingSig !== signal) {
             /* 新提交（重复回车/发送）→ 取消上一个等待中的自动发送：abort 其等待，使旧 intent settle 失败。 */
             logger.info('serialize cancel previous send intent', { sessionId: sid, ref })
-            const ctl = this._sendControllers.get(sid)
-            if (ctl !== undefined) { try { ctl.abort() } catch { /* ignore */ } }
-            this._sendSignal.delete(sid)
-            this._sendControllers.delete(sid)
-            for (const r of this.records.values()) {
-                if (r.sessionId === sid) { r.awaitingSend = false; r._waitNotified = false }
-            }
-            this.changed()
+            this.cancelSendIntent(sid)
             return Promise.reject(new Error('已取消等待中的自动发送（文件解析期间再次按下回车/发送）'))
         }
         if (existingSig === undefined) {
@@ -464,6 +457,18 @@ class OmnifileController {
     private releaseSendIntent(sid: string, signal: AbortSignal | undefined, waitCtl: AbortController): void {
         if (this._sendSignal.get(sid) === signal) this._sendSignal.delete(sid)
         if (this._sendControllers.get(sid) === waitCtl) this._sendControllers.delete(sid)
+    }
+
+    /** 取消进行中的「等待自动发送」意图（等待结束/失败即取消；由 dock「取消发送」、新提交等触发）。 */
+    cancelSendIntent(sid: string): void {
+        const ctl = this._sendControllers.get(sid)
+        if (ctl !== undefined) { try { ctl.abort() } catch { /* ignore */ } }
+        this._sendSignal.delete(sid)
+        this._sendControllers.delete(sid)
+        for (const r of this.records.values()) {
+            if (r.sessionId === sid) { r.awaitingSend = false; r._waitNotified = false }
+        }
+        this.changed()
     }
 
     /** 等待本会话在提交时刻存在的文件全部解析完成（done 或 error 均视为完成）。 */

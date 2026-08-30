@@ -20,14 +20,26 @@ function OmnifileDock(props: any): any {
     const sending = Array.from(controller.records.values()).filter((r) => r.awaitingSend || r._waitNotified)
     const waiting = sending.filter((r) => r.status !== 'done' && r.status !== 'error')
     const doneCount = sending.length - waiting.length
-    const currentDetail = waiting.length > 0
-        ? (waiting[0].progressDetail || '解析中...')
-        : (sending.length > 0 ? '即将完成...' : '')
-    const sendWaitRow = waiting.length > 0
+    const sendIntentActive = props.sessionId !== undefined && controller._sendSignal.has(props.sessionId)
+    const sendWaitRow = (waiting.length > 0 || (sendIntentActive && sending.length > 0))
         ? React.createElement('div', { className: 'omnifile-sendwait' },
             React.createElement('span', { className: 'omnifile-sendwait-icon', 'aria-hidden': 'true' }, '⏳'),
             React.createElement('span', { className: 'omnifile-sendwait-text' },
-                '正在解析文件 ' + doneCount + '/' + sending.length + '：' + currentDetail + '（完成后自动发送；此间再次按回车/发送即取消发送）'),
+                waiting.length > 0
+                    ? '正在解析文件 ' + doneCount + '/' + sending.length + '（解析完成后自动发送；点右侧按钮取消）'
+                    : '即将自动发送...'),
+            sendIntentActive
+                ? React.createElement('button', {
+                    type: 'button',
+                    className: 'omnifile-sendwait-cancel',
+                    'aria-label': '取消等待中的自动发送',
+                    title: '取消等待中的自动发送',
+                    onClick: (ev: any) => {
+                        ev.stopPropagation()
+                        controller.cancelSendIntent(props.sessionId)
+                    },
+                }, '取消发送')
+                : null,
         )
         : null
     const locked = !!(props.input && props.input.phase !== 'plain')
@@ -204,6 +216,7 @@ export function installIntake(ctx: any, controller: OmnifileController): void {
             order: 5,
             inject: (sessionId: string) => ({
                 controller,
+                sessionId: String(sessionId),
                 remove: (occurrence: any) => controller.remove(String(sessionId), occurrence),
                 openPath: (path: string) => controller.openPath(String(sessionId), path),
             }),
