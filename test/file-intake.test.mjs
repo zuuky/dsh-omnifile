@@ -69,6 +69,22 @@ test('serialize：/process 失败返回失败 marker 并记录 error', async () 
     assert.equal(b.controller.records.get('rB').status, 'error', '记录进入 error')
 })
 
+/* ============ 2b. serialize：后台解析已在跑（真实上传场景），点发送等待其完成后返回 marker ============ */
+test('serialize：后台 process 已在跑时点发送，等待其完成后返回成功 marker（自动发送链路）', async () => {
+    const { b, gates } = bootWithProcess()
+    seedRecord(b, 'rG', { status: 'processing' })
+    const kick = b.controller.startProcess('rG') // 模拟 addFiles 后台启动的解析（gates 拦截）
+    let kickDone = false
+    kick.then(() => { kickDone = true }).catch(() => {})
+    const signal = new AbortController().signal
+    const p = b.controller.serialize('rG', signal)
+    gates.forEach((g) => g()) // 放行后台解析 → done
+    const marker = await p
+    assert.ok(/^解析后保存路径：/.test(marker), '返回成功 marker：' + marker)
+    assert.equal(b.controller.records.get('rG').status, 'done', '记录进入 done')
+    assert.equal(kickDone, true, '复用后台已启动的 /process（未重复发起）')
+})
+
 /* ============ 3. 等待期内再次点发送 = 取消 ============ */
 test('发送锁：等待期内再次点发送被视作取消（旧意图中断、本次拒绝提示）', async () => {
     const { b, gates } = bootWithProcess()

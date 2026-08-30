@@ -16,11 +16,13 @@ function OmnifileDock(props: any): any {
     const controller = props.controller as OmnifileController
     useStore(controller)
     const occurrences = ((props.input && props.input.occurrences) || []).filter((o: any) => o && o.source === SOURCE)
-    if (occurrences.length === 0) return null
+    const sendIntentActive = props.sessionId !== undefined && controller._sendSignal.has(props.sessionId)
+    /* 提交后（官方 commit-draft 清空草稿/chip）输入区没有了 chip，但发送意图仍在：dock 必须继续
+     * 常驻显示「正在解析…自动发送 + 取消」，否则用户会误以为发送被重置。 */
+    if (occurrences.length === 0 && !sendIntentActive) return null
     const sending = Array.from(controller.records.values()).filter((r) => r.awaitingSend || r._waitNotified)
     const waiting = sending.filter((r) => r.status !== 'done' && r.status !== 'error')
     const doneCount = sending.length - waiting.length
-    const sendIntentActive = props.sessionId !== undefined && controller._sendSignal.has(props.sessionId)
     const sendWaitRow = (waiting.length > 0 || (sendIntentActive && sending.length > 0))
         ? React.createElement('div', { className: 'omnifile-sendwait' },
             React.createElement('span', { className: 'omnifile-sendwait-icon', 'aria-hidden': 'true' }, '⏳'),
