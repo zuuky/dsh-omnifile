@@ -11,6 +11,7 @@
 import { createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
 import { BlockAssembler, createUserMessage } from '@deepseek-ai/dsh-llm'
+import { messageOf } from '../index.js'
 import { DEFAULT_DESCRIBE_PROMPT, DESCRIBE_SYSTEM, describeCacheLimit } from './config.js'
 import { createLimiter } from './limiter.js'
 import { logger } from './logger.js'
@@ -171,6 +172,97 @@ export function extnameOfMedia(mediaType: string): string {
 const ADMITTED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
 
 /**
+ * 直连兜底：官方 llm.stream + pi-ai adapter 链路不可用时，按 providerRef 直连
+ * OpenAI 兼容 /chat/completions（image_url base64 + 非流式）——与旧版本验证过的
+ * 调用方式一致（local-vision 等 vLLM 服务实测可用）。仅作为故障转移，官方链路优先。
+ */
+export async function describeViaDirectHttp(
+    ctx: any,
+    cfg: Record<string, any>,
+    imagePath: string,
+    prompt?: string,
+    signal?: AbortSignal,
+): Promise<string> {
+    const ref = String(cfg.providerRef || '')
+    const parsed = parseProviderRef(ref)
+    if (parsed === null) throw new Error('providerRef 无效，无法直连兜底：' + ref)
+    const ns = String(ref.split('/')[0] || '')
+    const providerRoute = resolveProviderName(ctx, ref) ?? parsed.provider
+
+    /** 从 host settings 读取该命名空间的 providers.<route> profile（baseURL/apiKeyEnv）。 */
+    let profile: any = undefined
+    try {
+        const settingsValue = ctx.settings && typeof ctx.settings.get === 'function' ? ctx.settings.get(ns) : undefined
+        profile = settingsValue && settingsValue.providers ? settingsValue.providers[providerRoute] : undefined
+    } catch { profile = undefined }
+    if (profile === undefined || typeof profile.baseURL !== 'string' || profile.baseURL === '') {
+        throw new Error('直连配置缺失：settings 命名空间 "' + ns + '" 的 providers.' + providerRoute + ' 没有 baseURL')
+    }
+    const apiKeyEnv = typeof profile.apiKeyEnv === 'string' ? profile.apiKeyEnv : ''
+    let apiKey = ''
+    if (apiKeyEnv !== '') {
+        try {
+            const credentials = ctx.get && typeof ctx.get === 'function' ? ctx.get('credentials') : undefined
+            const resolved = credentials && typeof credentials.resolve === 'function' ? await credentials.resolve(apiKeyEnv) : undefined
+            apiKey = String((resolved && resolved.value) || '')
+        } catch { apiKey = '' }
+        if (apiKey === '') { try { apiKey = String(process.env[apiKeyEnv] || '') } catch { apiKey = '' } }
+    }
+
+    const baseUrl = String(profile.baseURL).replace(/\/+$/, '')
+    const endpoint = baseUrl + '/chat/completions'
+    const data = await fs.readFile(imagePath)
+    const mime = mimeForMedia(imagePath)
+    const finalPrompt = effectivePrompt(cfg, prompt)
+    const body: Record<string, any> = {
+        model: parsed.model,
+        messages: [
+            { role: 'system', content: DESCRIBE_SYSTEM },
+            {
+                role: 'user',
+                content: [
+                    { type: 'image_url', image_url: { url: 'data:' + mime + ';base64,' + data.toString('base64') } },
+                    { type: 'text', text: finalPrompt },
+                ],
+            },
+        ],
+        stream: false,
+        max_tokens: cfg.maxTokens >= 1 ? cfg.maxTokens : 8192,
+    }
+    if (typeof cfg.temperature === 'number' && Number.isFinite(cfg.temperature)) body.temperature = cfg.temperature
+    if (signal !== undefined && signal.aborted) throw new Error('解析已取消')
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), cfg.timeoutMs || 60000)
+    if (signal !== undefined && typeof signal.addEventListener === 'function') {
+        signal.addEventListener('abort', () => controller.abort(), { once: true })
+    }
+    try {
+        logger.debug('describeImage direct', { endpoint, model: parsed.model, hasKey: apiKey !== '', promptLen: finalPrompt.length })
+        const response = await fetch(endpoint, {
+            method: 'POST',
+            headers: {
+                'content-type': 'application/json',
+                ...(apiKey !== '' ? { authorization: 'Bearer ' + apiKey } : {}),
+            },
+            body: JSON.stringify(body),
+            signal: controller.signal,
+        })
+        if (!response.ok) {
+            const detail = (await response.text().catch(() => '')).slice(0, 400)
+            throw new Error('直连请求失败 HTTP ' + response.status + '（endpoint=' + endpoint + '，model=' + parsed.model + '）' + (detail !== '' ? '：' + detail : ''))
+        }
+        const json: any = await response.json().catch(() => null)
+        const contentValue = json && json.choices && json.choices[0] && json.choices[0].message ? json.choices[0].message.content : undefined
+        const text = Array.isArray(contentValue) ? contentValue.map((part: any) => part?.text ?? '').join('') : contentValue
+        const trimmed = String(text ?? '').trim()
+        if (trimmed === '') throw new Error('直连请求返回空内容')
+        return trimmed
+    } finally {
+        clearTimeout(timer)
+    }
+}
+
+/**
  * 调用一次多模态模型描述图片（官方路径）。
  * @param imagePath - 图片文件绝对路径（已落盘在会话工作区）。
  * @param prompt - 发送给模型的提问（缺省用 cfg.describePrompt）。
@@ -224,14 +316,48 @@ export async function describeImage(
         })) {
             assembler.push(chunk)
         }
-        const text = assembler.blocks()
+        const blocks: any[] = assembler.blocks()
+        const text = blocks
             .filter((b: any) => b.type === 'text')
             .map((b: any) => String(b.text ?? ''))
             .join('\n')
             .trim()
-        if (text === '') throw new Error('多模态模型返回空内容')
-        logger.debug('describeImage ok', { image: imagePath, len: text.length })
-        return text
+        if (text !== '') {
+            logger.debug('describeImage ok', { image: imagePath, len: text.length })
+            return text
+        }
+        /* 无 text 块：先记诊断，再尝试直连兜底（官方链路不可用时保持可用性）。 */
+        const finish: any = assembler.finish
+        const failureText = finish?.failure instanceof Error
+            ? finish.failure.message
+            : JSON.stringify(finish?.failure ?? null).slice(0, 500)
+        const usage = assembler.usage
+        const detail: Record<string, any> = { provider, model, finishKind: finish?.kind }
+        if (usage !== undefined) detail.usage = usage
+        if (typeof failureText === 'string' && failureText !== '') detail.failure = failureText
+        logger.warn('describeImage empty, trying direct fallback', { image: imagePath, ...detail })
+        const reasoning = blocks
+            .filter((b: any) => b.type === 'reasoning')
+            .map((b: any) => String(b.text ?? ''))
+            .join('\n')
+            .trim()
+        if (reasoning !== '') {
+            logger.warn('describeImage reasoning-only fallback', { image: imagePath, len: reasoning.length })
+            return reasoning
+        }
+        /* 直连兜底：官方链路（llm.stream）未能产出描述文本时，按 providerRef 直连 OpenAI 兼容端点。 */
+        let primaryError: string
+        if (finish?.kind === 'error') primaryError = '官方链路失败：' + (failureText || '未知 adapter 错误')
+        else if (finish?.kind === 'aborted') primaryError = '官方链路中止' + (signal?.aborted ? '（请求被取消）' : '（等待超时）')
+        else if (finish?.kind === 'max-tokens') primaryError = '官方链路输出超过 maxTokens（仅思考、无描述文本）'
+        else primaryError = '官方链路返回空（finish=' + String(finish?.kind ?? 'stop') + '，provider=' + provider + '/' + model + '）'
+        try {
+            const direct = await describeViaDirectHttp(ctx, cfg, imagePath, prompt, signal)
+            logger.warn('describeImage direct fallback ok', { image: imagePath, len: direct.length })
+            return direct
+        } catch (directError) {
+            throw new Error('多模态识别失败：' + primaryError + '；直连兜底也失败：' + messageOf(directError).slice(0, 400))
+        }
     } finally {
         clearTimeout(timer)
     }

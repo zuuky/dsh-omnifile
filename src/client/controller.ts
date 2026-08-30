@@ -366,7 +366,12 @@ class OmnifileController {
     /** 发送期序列化 codec：等该文件解析完成，返回一行 marker 文本（官方提交期 await）。 */
     async serialize(ref: string, signal?: AbortSignal): Promise<string> {
         const record = this.records.get(ref)
-        if (record === undefined) return ''
+        if (record === undefined) {
+            /* chip 还在输入框但记录丢失（如页面重载后旧 chip 被还原）：返回空会让消息少了文件标记，
+             * 记一条告警便于排查「发送后无文件卡片」。 */
+            logger.warn('serialize: 未知引用（records 无此文件）', { ref })
+            return ''
+        }
         const sid = record.sessionId
         /* 防重复发送：同会话已有一次“等待解析完成后发送”的周期 → 拒绝。 */
         const activeSignal = this._sendSignal.get(sid)

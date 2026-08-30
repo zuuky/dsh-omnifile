@@ -433,6 +433,8 @@ async function processDocument(
     }
 
     let body = ''
+    /* 非 PDF 带图文档已通过 serializeDocument 把图片原位组装进 body → 第 4 步不可再 append。 */
+    let inlineAssembled = false
 
     /* ── 3) 非 PDF 带内嵌图片：按位置组装（并发识别 + inline 原位替换） ── */
     if (!isPdf && document !== null && assets.length > 0) {
@@ -478,6 +480,7 @@ async function processDocument(
             return prefix + '\n' + desc + '\n'
         })
         if (mdError !== undefined) body += '\n\n【解析提示】anydoc 文本转换异常：' + messageOf(mdError).slice(0, 200)
+        inlineAssembled = true
     } else if (!isPdf) {
         /* 无文档模型或文档无图 → toMarkdownBytes 直出 */
         try { markdownRaw = await toMarkdownBytes(bytes, fmt ?? undefined) } catch (error) { mdError = error }
@@ -492,10 +495,29 @@ async function processDocument(
         body = markdownRaw
     }
 
-    if (body === '' && savedImages.length > 0) {
-        body = '（该文档文本内容无法提取，已提取其中 ' + savedImages.length + ' 张图片并识别如下；文件绝对路径：' + filePath + '）'
-    }
-    if (body === '' && isPdf) {
+    /* ── 4) 有识别结果（PDF 扫描页等）但未组进正文：按序 append（req 4「按位置组装」，PDF 按页序） ── */
+    if (!inlineAssembled && savedImages.length > 0) {
+        const section: string[] = []
+        if (body === '') {
+            section.push('（该文档文本内容无法提取，已提取其中 ' + savedImages.length + ' 张图片并识别如下；文件绝对路径：' + filePath + '）')
+        }
+        for (let index = 0; index < savedImages.length; index++) {
+            const entry = savedImages[index]
+            const pageLabel = entry.pdfPage !== undefined ? '（PDF 第 ' + (Number(entry.pdfPage) + 1) + ' 页）' : ''
+            const nameLabel = entry.name ? '（' + entry.name + '）' : ''
+            section.push('')
+            if (typeof entry.description === 'string' && entry.description !== '') {
+                section.push('### 图片 ' + (index + 1) + pageLabel + nameLabel)
+                section.push(String(entry.description))
+            } else if (entry.error !== undefined && entry.error !== '') {
+                section.push('### 图片 ' + (index + 1) + pageLabel + '（识别失败：' + String(entry.error).slice(0, 200) + '）')
+            } else {
+                section.push('### 图片 ' + (index + 1) + pageLabel + nameLabel)
+                section.push('（未能识别该图片内容）')
+            }
+        }
+        body = body === '' ? section.join('\n') : body + section.join('\n')
+    } else if (body === '' && isPdf) {
         body = '（该文档无法解析出文本内容，文件已保存，绝对路径：' + filePath + '）'
     }
     return { markdown: body, images: savedImages, textError: mdError !== undefined ? messageOf(mdError).slice(0, 300) : undefined }

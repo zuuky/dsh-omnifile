@@ -29,6 +29,12 @@ declare function effectivePrompt(cfg: Record<string, any>, prompt?: string): str
 /** mediaType → 扩展名（图片落盘用）。 */
 export declare function extnameOfMedia(mediaType: string): string;
 /**
+ * 直连兜底：官方 llm.stream + pi-ai adapter 链路不可用时，按 providerRef 直连
+ * OpenAI 兼容 /chat/completions（image_url base64 + 非流式）——与旧版本验证过的
+ * 调用方式一致（local-vision 等 vLLM 服务实测可用）。仅作为故障转移，官方链路优先。
+ */
+export declare function describeViaDirectHttp(ctx: any, cfg: Record<string, any>, imagePath: string, prompt?: string, signal?: AbortSignal): Promise<string>;
+/**
  * 调用一次多模态模型描述图片（官方路径）。
  * @param imagePath - 图片文件绝对路径（已落盘在会话工作区）。
  * @param prompt - 发送给模型的提问（缺省用 cfg.describePrompt）。
