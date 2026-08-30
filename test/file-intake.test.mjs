@@ -162,3 +162,26 @@ test('dock：处理中 × 可用，点击触发 remove', () => {
     rm.props.onClick({ stopPropagation() {} })
     assert.equal(removed, 'rF', '点击 × 触发 remove')
 })
+
+/* ============ 7. 方案 B：有未解析文件锁定会话输入（blocks.set），完成后解锁 ============ */
+test('发送锁（方案B）：未解析文件时 blocks.set(会话,{reason}) 锁定；全部完成/移除后 set(undefined) 解锁', () => {
+    const { b } = bootWithProcess()
+    const calls = []
+    b.controller.blocks = { set: (sid, block) => calls.push({ sid, reason: block ? block.reason : undefined }) }
+    seedRecord(b, 'rH') // status processing
+    b.controller.changed()
+    const lock = calls.find((c) => c.sid === 's1' && typeof c.reason === 'string')
+    assert.ok(lock, '解析中调用 blocks.set(reason)：' + JSON.stringify(calls))
+
+    // 全部完成 → 解锁
+    b.controller.records.get('rH').status = 'done'
+    b.controller.changed()
+    const unlock = calls.filter((c) => c.sid === 's1').slice(-1)[0]
+    assert.equal(unlock.reason, undefined, '完成后 blocks.set(undefined) 解锁')
+
+    // 重新有未解析文件 → 再锁
+    b.controller.records.get('rH').status = 'processing'
+    b.controller.changed()
+    const relock = calls.filter((c) => c.sid === 's1').slice(-1)[0]
+    assert.ok(typeof relock.reason === 'string', '再次解析中重新锁定')
+})

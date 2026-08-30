@@ -44,8 +44,14 @@ function OmnifileDock(props: any): any {
                 : null,
         )
         : null
+    const parsingNow = Array.from(controller.records.values()).filter((r) => r.sessionId === props.sessionId && r.status !== 'done' && r.status !== 'error').length
+    const lockHintRow = parsingNow > 0 && !sendIntentActive
+        ? React.createElement('div', { className: 'omnifile-lockhint', role: 'status' },
+            '🔒 文件解析中，发送已锁定：全部解析完成后自动解锁（此期间输入框只读、草稿保留；可点文件 × 移除以提前解锁）')
+        : null
     const locked = !!(props.input && props.input.phase !== 'plain')
     return React.createElement('div', { className: 'omnifile-dock', role: 'status', 'aria-label': '已附加文件' },
+        lockHintRow,
         occurrences.map((occurrence: any) => {
             const record = controller.records.get(occurrence.ref)
             if (record === undefined) return null

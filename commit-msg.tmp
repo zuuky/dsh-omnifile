@@ -1,0 +1,12 @@
+feat(方案B): 解析完成前锁定输入/发送（官方 blocks），草稿全程保留，完成自动解锁
+
+用户选方案 B（替代"解析中排队自动发送"）：任何文件未解析完成时，
+- controller.refreshSendLocks() 对会话调用 conversations.blocks.set(sessionId,{reason})，
+  官方 composer 输入锁：发送按钮禁用、Enter 不提交（canSubmit=false）、输入框只读且
+  草稿完整保留（绝不"清空/重置"），reason 作为 placeholder 显示；
+- 全部解析完成（done/error）或文件被移除后自动 blocks.set(sessionId, undefined) 解锁；
+- dock 顶部新增锁定提示行：🔒 文件解析中，发送已锁定…（可点文件 × 移除以提前解锁）；
+- serialize 的等待/取消逻辑保留作竞态兜底（方案 B 下发送只发生在全部 done 后，立即返回 marker）。
+
+新增回归测试：blocks.set(会话,{reason}) 锁定 → done 后 set(undefined) 解锁 → 重新解析再锁。
+验证：pnpm build + typecheck + 38 条 node:test 通过。
