@@ -11,7 +11,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { apply } from '../lib/index.js'
+import { apply, inject } from '../lib/index.js'
 
 const EXPECTED_ROUTE_PATHS = [
     '/api/omnifile/save',
@@ -55,6 +55,14 @@ test('apply：注册 omnifile 命名空间 + 8 条精确路由 + 不注册任何
     assert.equal(typeof dispose, 'function', 'apply 返回 disposer')
 
     assert.ok(settingsNs.includes('omnifile'), 'settings 命名空间为 omnifile，实际：' + JSON.stringify(settingsNs))
+
+    // 关键注入：sessions 必须在 inject 中（→/save、/process 等 handler 经 ctx.sessions.get 取 cwd，
+    // 缺了会抛 `cannot get property "sessions" without inject` → 所有文件「未添加」的线上根因）
+    assert.ok(Array.isArray(inject) && inject.includes('sessions'),
+        'host inject 必须包含 sessions，实际：' + JSON.stringify(inject))
+    assert.ok(Array.isArray(inject) && inject.includes('webServer'), 'host inject 包含 webServer')
+    assert.ok(Array.isArray(inject) && inject.includes('settings'), 'host inject 包含 settings')
+    assert.ok(Array.isArray(inject) && inject.includes('llm'), 'host inject 包含 llm')
 
     // 路由：8 条 exact，路径集合与顺序一致，handler 为函数
     assert.equal(routes.length, EXPECTED_ROUTE_PATHS.length, '注册了 ' + EXPECTED_ROUTE_PATHS.length + ' 条路由')

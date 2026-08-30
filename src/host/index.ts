@@ -10,7 +10,10 @@ import { LOG_PREFIX, bindHostLogger, getLogLevel, logger, syncLogLevel, unbindHo
 import { registerRoutes } from '../core/host/routes.js'
 
 export const name = 'dsh-omnifile'
-export const inject = ['webServer', 'settings', 'credentials', 'llm']
+/* sessions 必须注入：/save、/process、/parsed、/open 的 handler 经 sessionCwd 访问
+ * ctx.sessions.get(sessionId).header.cwd（cordis 属性访问必须显式 inject，否则抛
+ * `cannot get property "sessions" without inject` → 保存/解析全部失败）。 */
+export const inject = ['webServer', 'settings', 'credentials', 'llm', 'sessions']
 export { Config }
 
 function loadConfig(ctx: any): Record<string, any> {
