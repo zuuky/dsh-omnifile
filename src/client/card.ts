@@ -94,32 +94,54 @@ function isAppendSurfaceEvent(event: any): boolean {
     return SURFACE_EVENT_TYPES.has(event.type) && event.surfaceOp === 'append'
 }
 
-/** 聊天文件卡片的事件定义（match → start → buildViewNode）。 */
-export function omnifileChatDefinition(): any {
+/** 聊天文件卡片的事件定义（match → start → buildViewNode）。
+ *  report 为可选遥测（controller.report），用于在真实环境定位卡片是否生成/渲染。 */
+export function omnifileChatDefinition(report?: (tag: string, detail?: Record<string, any>) => void): any {
+    const rep = (tag: string, detail?: Record<string, any>) => {
+        if (typeof report === 'function') { try { report(tag, detail) } catch { /* ignore */ } }
+    }
     return {
         kind: 'omnifile-files',
         target: 'chat',
         match: (event: any) => {
-            if (event.type !== 'user/message') return null
-            if (!isAppendSurfaceEvent(event)) return null
-            if (!hasFileCard(event.data.content)) return null
-            return { id: String(event.data.id), role: 'start' }
+            try {
+                if (event.type !== 'user/message') return null
+                if (!isAppendSurfaceEvent(event)) return null
+                if (!hasFileCard(event.data.content)) return null
+                rep('card-match', { id: String(event.data.id), seq: event.seq })
+                return { id: String(event.data.id), role: 'start' }
+            } catch (error) {
+                rep('card-match-error', { error: String((error as any)?.message || error).slice(0, 160), id: String(event?.data?.id || '') })
+                return null
+            }
         },
         start: (context: any, match: any) => {
-            const files = extractFiles(match.event.data.content)
-            if (files.length === 0) return null
-            return {
-                kind: 'omnifile-files',
-                files,
-                messageId: match.event.data.id,
-                seq: match.event.seq,
-                time: match.event.time,
+            try {
+                const files = extractFiles(match.event.data.content)
+                if (files.length === 0) return null
+                rep('card-start', { id: match.event.data.id, files: files.map((f) => f.name) })
+                return {
+                    kind: 'omnifile-files',
+                    files,
+                    messageId: match.event.data.id,
+                    seq: match.event.seq,
+                    time: match.event.time,
+                }
+            } catch (error) {
+                rep('card-start-error', { error: String((error as any)?.message || error).slice(0, 160) })
+                return null
             }
         },
         update: (context: any) => context.state,
         buildViewNode: (context: any) => {
-            if (context.state === undefined || context.state === null) return null
-            return chatNode(context, context.state.seq + FILES_ANCHOR_OFFSET, context.state)
+            try {
+                if (context.state === undefined || context.state === null) return null
+                rep('card-build', { seq: context.state.seq, files: (context.state.files || []).length })
+                return chatNode(context, context.state.seq + FILES_ANCHOR_OFFSET, context.state)
+            } catch (error) {
+                rep('card-build-error', { error: String((error as any)?.message || error).slice(0, 160) })
+                return null
+            }
         },
     }
 }
@@ -439,8 +461,16 @@ export function installChatCard(ctx: any, controller: OmnifileController): void 
     const uiConversation = ctx && ctx.uiConversation
     const events = uiConversation && uiConversation.events
     if (events && typeof events.register === 'function') {
-        events.register(omnifileChatDefinition())
+        try {
+            events.register(omnifileChatDefinition((tag, detail) => controller.report('info', 'card-' + tag, detail)))
+            controller.report('info', 'card-registered', {})
+        } catch (error) {
+            const msg = String((error as any)?.message || error).slice(0, 200)
+            logger.warn('uiConversation.events.register 失败：' + msg)
+            controller.report('warn', 'card-register-error', { error: msg })
+        }
     } else {
         logger.warn('uiConversation.events 不可用，文件卡片无法注册')
+        controller.report('warn', 'card-unavailable', {})
     }
 }
