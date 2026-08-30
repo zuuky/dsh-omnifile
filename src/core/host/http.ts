@@ -1,7 +1,7 @@
 /**
- * 宿主 HTTP 辅助：请求体读取 / JSON 响应 / API 凭据解析。
+ * 宿主 HTTP 辅助：请求体读取 / JSON 响应。
+ * 注：识图不再自己拼 HTTP 请求（走官方 ctx.llm.stream），因此不含 API Key 解析逻辑。
  */
-import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { MAX_REQUEST_BODY_BYTES } from './config.js'
 
 function readBody(req: any, maxBytes: number): Promise<Buffer> {
@@ -45,18 +45,4 @@ async function readJsonBody(req: any, maxBytes: number = MAX_REQUEST_BODY_BYTES)
     }
 }
 
-/** 通过凭据服务解析 API Key（解析不到返回空串，由调用方决定是否报错）。 */
-async function resolveApiKey(ctx: any, credential: string): Promise<string> {
-    try {
-        const ref = credentialRef(String(credential || '').trim())
-        const resolved = await ctx.credentials.resolve(ref)
-        /* 凭据服务 resolve() 返回 { value: string, source }，字段名是 value 而非 key；
-         * 读 key 会恒为 undefined → 空串 → 不发送 Authorization 头 → 端点回 401。 */
-        const key = resolved?.value
-        return typeof key === 'string' ? key : ''
-    } catch {
-        return ''
-    }
-}
-
-export { readBody, writeJson, readJsonBody, resolveApiKey }
+export { readBody, writeJson, readJsonBody }

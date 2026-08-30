@@ -1,54 +1,113 @@
 /**
- * dsh-omnifile 聊天文件卡片（chat-card）功能块回归测试（node:test）
+ * dsh-omnifile 聊天文件卡片（chat-card）回归测试（node:test）
  * 运行：node --test test/chat-card.test.mjs
  *
- * 覆盖：解析卡片 CSS 静态断言（全宽/限高滚动/pre 换行）、
- *       ParseBlock 渲染（单行 + 展开懒加载 + 滚动容器包裹 pre）。
- *       实现位于 features/chat-card/client/*（chat/parse/components/dom）。
+ * 覆盖（针对 0.1.2-alpha.1 重构实现）：
+ *  - marker 提取：extractFiles 从消息正文提取文件清单（去 .md、回指源文件）；
+ *  - hasFileCard：是否含文件卡片标记；
+ *  - omnifileChatDefinition：match（user/message + append + 含文件卡）→ start → buildViewNode
+ *    （anchorSeq = seq - 0.5，渲染为 omnifile-files 节点，req 7）；
+ *  - 卡片渲染（bootClient 加载 lib/client.js）：文件行（图标+名+箭头+📂），📂 打开源文件。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { clientSrc, bootClient, el, els } from './helpers.mjs'
+import { bootClient, loadCardUtils, el, els, textOf } from './helpers.mjs'
 
-/* ============ 1. CSS / 常量静态断言 ============ */
-test('CSS: 卡片全宽 + 展开限高滚动 + pre 强制换行', () => {
-    assert.ok(clientSrc.indexOf('.omnifile-parse-block{box-sizing:border-box;display:flex;flex-direction:column;gap:4px;width:100%;min-width:0;}') >= 0, 'parse-block 全宽 width:100%')
-    assert.ok(clientSrc.indexOf('.omnifile-chat-group{box-sizing:border-box;display:flex;flex-direction:column;gap:6px;width:100%;}') >= 0, 'chat-group 全宽')
-    assert.ok(clientSrc.indexOf('.omnifile-parse-body{box-sizing:border-box;width:100%;min-width:0;max-height:360px;overflow-y:auto;overflow-x:hidden;') >= 0, 'parse-body 限高360+纵向滚动')
-    assert.ok(clientSrc.indexOf('.omnifile-parse-pre{margin:0;padding:10px 12px;white-space:pre-wrap;overflow-wrap:anywhere;') >= 0, 'pre 强制换行')
-    assert.ok(!/omnifile-parse-block\{[^}]*fit-content/.test(clientSrc), 'parse-block 无 fit-content')
-    assert.ok(clientSrc.indexOf('.omnifile-chat-card{') >= 0, '文件卡片样式存在')
-    assert.ok(clientSrc.indexOf('.omnifile-hidden-marker{display:none!important;}') >= 0, 'marker 隐藏样式存在')
+const { omnifileChatDefinition, extractFiles, hasFileCard } = loadCardUtils()
+
+// 用真实 marker 格式构造消息内容（text 块）
+const marker = '解析后保存路径：C:/w/uploads/报告.md（完整内容见上方文件卡片，可点击展开；源文件：C:/w/docs/报告.docx）'
+const badMarker = '解析后保存路径：C:/w/uploads/x.bin（无法按文本读取：二进制内容）'
+const content = (text) => [{ type: 'text', text }]
+
+/* ============ 1. extractFiles ============ */
+test('extractFiles：从消息正文提取文件清单，去 .md、回指源文件', () => {
+    const files = extractFiles(content('正文…\n' + marker + '\n' + badMarker))
+    assert.equal(files.length, 2, '提取两条文件记录')
+    const ok = files[0]
+    assert.equal(ok.path, 'C:/w/uploads/报告.md')
+    assert.equal(ok.name, '报告', '保存路径去 .md 后缀')
+    assert.equal(ok.sourcePath, 'C:/w/docs/报告.docx', '携带源文件回指')
+    const fail = files[1]
+    assert.equal(fail.path, 'C:/w/uploads/x.bin')
+    assert.equal(fail.name, 'x.bin', '失败条目保留源文件名')
 })
 
-/* ============ 2. 渲染：ParseBlock 单行 + 展开滚动容器 ============ */
-test('渲染：ParseBlock 单行展开（滚动容器包裹 pre）', async () => {
-    const b = bootClient({ fetch: () => Promise.resolve({ json: async () => ({ ok: true, limits: { maxFileBytes: 52428800, maxBatchFiles: 20, progressPollMs: 40 }, parsedPath: 'C:/x/p.md' }) }) })
-    const file = { name: '报告', kind: 'doc', path: 'C:/x/p.md', sourcePath: 'C:/x/p.docx' }
-    let loaded = 0
-    const loadParsed = () => { loaded++; return Promise.resolve('# 报告内容') }
-    const before = b.elements.length
-    b.chat({ sessionId: 's1', openPath: () => {}, loadParsed, node: { data: { files: [file] } } })
-    const group = b.elements.slice(before).find((e) => e.props && e.props.className === 'omnifile-chat-group')
-    const kids = Array.isArray(group.kids) && group.kids.length === 1 && Array.isArray(group.kids[0]) ? group.kids[0] : (group.kids || [])
-    const pbEl = kids.find((k) => k && typeof k.type === 'function')
-    assert.ok(pbEl, '找到 ParseBlock 函数组件')
+test('extractFiles：无标记 → 空；重复路径去重', () => {
+    assert.equal(extractFiles(content('普通文本')).length, 0, '无标记返回空')
+    const dup = extractFiles(content(marker + '\n' + marker))
+    assert.equal(dup.length, 1, '重复路径去重')
+})
 
-    /* 收缩：单行卡片，无 parse-body */
-    const f1 = b.elements.length
-    b.renderComp(pbEl.type, pbEl.props)
-    const r1 = b.elements.slice(f1)
-    assert.equal(els(r1, 'omnifile-parse-row').length, 1, '单行')
-    assert.equal(els(r1, 'omnifile-parse-body').length, 0, '收缩无内容区')
+/* ============ 2. hasFileCard ============ */
+test('hasFileCard：含成功/失败标记 → true；不含 → false', () => {
+    assert.equal(hasFileCard(content(marker)), true, '成功标记命中')
+    assert.equal(hasFileCard(content(badMarker)), true, '失败标记命中')
+    assert.equal(hasFileCard(content('普通文本')), false, '无标记未命中')
+})
 
-    /* 点击 → 展开 + 懒加载；flush 后出现滚动容器 */
-    el(r1, 'omnifile-parse-row').props.onClick({ stopPropagation() {} })
-    await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
-    const f2 = b.elements.length
-    b.renderComp(pbEl.type, pbEl.props)
-    const r2 = b.elements.slice(f2)
-    const bodies = els(r2, 'omnifile-parse-body')
-    assert.equal(bodies.length, 1, '展开出现 parse-body（限高滚动容器）')
-    assert.ok(bodies[0].kids.some((k) => k && k.props && k.props.className === 'omnifile-parse-pre'), 'body 内包裹 pre')
-    assert.equal(loaded, 1, '内容只加载一次')
+/* ============ 3. omnifileChatDefinition：match → start → buildViewNode ============ */
+test('omnifileChatDefinition：user/message+append+含文件卡 → 渲染为 omnifile-files 节点', () => {
+    const def = omnifileChatDefinition()
+    const event = {
+        type: 'user/message',
+        surfaceOp: 'append',
+        data: { id: 'msg-1', content: content('怎么理解这个文件？\n' + marker) },
+        seq: 12,
+        time: 1000,
+    }
+    const match = def.match(event)
+    assert.deepEqual(match, { id: 'msg-1', role: 'start' }, 'match 返回 start 锚点')
+    // 框架会把 match 结果增补 .event 后再交给 start
+    const state = def.start({}, { ...match, event })
+    assert.ok(state && Array.isArray(state.files) && state.files.length === 1, 'start 提取文件清单')
+    assert.equal(state.files[0].path, 'C:/w/uploads/报告.md')
+    assert.equal(state.seq, 12, '保留 event.seq')
+    const node = def.buildViewNode({ state, key: 'k', id: 'msg-1' })
+    assert.equal(node.kind, 'omnifile-files')
+    assert.equal(node.target, 'chat')
+    assert.equal(node.anchorSeq, 12 - 0.5, 'anchorSeq = seq - 0.5')
+    assert.equal(node.visibility, 'visible')
+    assert.equal(node.data.files[0].sourcePath, 'C:/w/docs/报告.docx')
+})
+
+test('omnifileChatDefinition：非 append / 无文件卡 / 非 user 事件 → match 为 null', () => {
+    const def = omnifileChatDefinition()
+    assert.equal(def.match({ type: 'assistant/message', surfaceOp: 'append' }), null, '非 user 事件')
+    assert.equal(def.match({ type: 'user/message', surfaceOp: 'append', data: { content: content('无标记') } }), null, '无文件卡')
+    assert.equal(def.match({ type: 'user/message', surfaceOp: 'replace', data: { content: content(marker) } }), null, '非 append')
+})
+
+/* ============ 4. 卡片渲染（bootClient） ============ */
+test('卡片渲染：doc 文件生成 ParseBlock，正确接线 file/openPath/loadParsed', () => {
+    const b = bootClient()
+    b.elements.length = 0
+    let loadParsedArgs = null
+    b.renderComp(b.chat, {
+        node: { data: { files: [{ path: 'C:/w/uploads/报告.md', name: '报告', kind: 'doc', sourcePath: 'C:/w/docs/报告.docx' }] } },
+        sessionId: 's1',
+        openPath: (p) => { loadParsedArgs = p },
+        loadParsed: () => Promise.resolve('md'),
+    })
+    assert.equal(els(b.elements, 'omnifile-chat-group').length, 1, '分组渲染')
+    // ParseBlock 是子组件（stub 不递归渲染），断言其 props 接线正确（req 7 的文件卡数据）
+    const block = b.elements.find((e) => e && e.props && e.props.file)
+    assert.ok(block, 'doc 文件生成 ParseBlock 元素')
+    assert.equal(block.props.file.path, 'C:/w/uploads/报告.md')
+    assert.equal(block.props.file.name, '报告')
+    assert.equal(block.props.sessionId, 's1')
+    assert.equal(typeof block.props.openPath, 'function')
+    assert.equal(typeof block.props.loadParsed, 'function')
+})
+
+test('卡片渲染：非 doc/text 文件渲染为打开按钮', () => {
+    const b = bootClient()
+    b.elements.length = 0
+    b.renderComp(b.chat, {
+        node: { data: { files: [{ path: 'C:/w/uploads/图片.png', name: '图片.png', kind: 'image', sourcePath: 'C:/w/图片.png' }] } },
+        sessionId: 's1',
+        openPath: () => {},
+        loadParsed: () => Promise.resolve(''),
+    })
+    assert.equal(els(b.elements, 'omnifile-chat-card').length, 1, '图片文件渲染为打开按钮')
 })

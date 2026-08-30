@@ -14,10 +14,8 @@ export const HOST_EXTERNAL = [
     'node:path',
     'node:child_process',
     'node:url',
-    '@deepseek-ai/dsh-tools',
     '@deepseek-ai/schemastery',
     '@deepseek-ai/dsh-llm',
-    '@deepseek-ai/dsh-credentials',
     '@deepseek-ai/cordis',
     '@firecrawl/anydoc',
 ]

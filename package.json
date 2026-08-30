@@ -1,7 +1,7 @@
 {
   "name": "dsh-omnifile",
   "version": "0.1.0",
-  "description": "DSH 文件适配插件：拖拽/粘贴/点击本地文件，复用官方 @file 选择文件（解析、识别组装 md），anydoc 解析文档、多模态模型识别图片（含内容哈希缓存），聊天内文件卡片展开/收缩、本地程序打开源文件，并为文本-only 主模型提供 omnifile-* 图像变体；面向 DSH 0.1.2-alpha.1。",
+  "description": "DSH 文件适配插件（面向 DSH 0.1.2-alpha.1）：拖拽/粘贴/点击本地文件上传，任意文件解析为 Markdown——图片/文档内嵌图片/扫描 PDF 交给配置的多模态模型识别（内容哈希缓存 + 并发），anydoc 解析文档并按原位置组装内嵌图片；解析期间输入框上方显示进度、点击文件名本地预览、全部解析完才允许发送（支持取消）；发送后聊天气泡上方文件卡片可展开查看 md、📂 打开源文件。仅文件与图片逻辑，识别走官方 ctx.llm.stream，不注册任何工具。",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/host/index.d.ts",
@@ -44,7 +44,6 @@
     "file-card",
     "attachment",
     "conversation",
-    "navigation",
     "text-extraction",
     "web-ui"
   ],
@@ -71,9 +70,7 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.1",
-    "@deepseek-ai/dsh-credentials": "^0.1.1-rc.2",
     "@deepseek-ai/dsh-llm": "^0.1.1-rc.2",
-    "@deepseek-ai/dsh-tools": "^0.1.1-rc.2",
     "@deepseek-ai/schemastery": "^3.18.1",
     "react": "^18.3.1",
     "@deepseek-ai/dsh-client-ui-renderer": "^0.1.1-rc.2",
@@ -97,9 +94,7 @@
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "^4.0.1",
-    "@deepseek-ai/dsh-credentials": "^0.1.1-rc.2",
     "@deepseek-ai/dsh-llm": "^0.1.1-rc.2",
-    "@deepseek-ai/dsh-tools": "^0.1.1-rc.2",
     "@deepseek-ai/schemastery": "^3.18.1",
     "@esbuild/win32-x64": "0.21.3",
     "@types/node": "^26.2.0",

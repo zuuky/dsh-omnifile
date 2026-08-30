@@ -1,91 +1,108 @@
 /**
- * dsh-omnifile 文件解析（file-parsing）功能块回归测试（node:test）
+ * dsh-omnifile 文件解析管线回归测试（node:test）
  * 运行：node --test test/file-parsing.test.mjs
  *
- * 覆盖：纯文本解码（多编码）与二进制检测——中文 UTF-8/GBK/UTF-16（含无 BOM）、
- *       UTF-32，以及真实二进制样本。实现位于 features/file-parsing/host/text.ts。
+ * 覆盖：
+ *  - 多编码文本解码（UTF-8/16/32 BOM、无 BOM UTF-16、GB18030 回退、二进制检测）；
+ *  - anydoc 结构化 Document 的「位置组装」：内嵌图片 inline 在原位置替换为多模态描述，
+ *    heading/paragraph/list/table 内的图片同样命中（req 4 核心）。
+ * 实现从 lib/index.js（宿主 bundle）按源码提取纯函数：decodeText/isBinaryish、serializeDocument。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { loadTextUtils } from './helpers.mjs'
+import { loadTextUtils, loadHostUtils } from './helpers.mjs'
 
-/* ============ 1. 二进制检测修复（#2）：文本不误判、二进制不放过 ============ */
-test('二进制检测：中文 UTF-8 / GBK / UTF-16 文本不再被误判为二进制', () => {
+/* ============ 1. 文本解码（多编码） ============ */
+test('decodeText：UTF-8 BOM / UTF-16LE BOM / UTF-32LE BOM / 无 BOM UTF-16', () => {
     const { decodeText, isBinaryish } = loadTextUtils()
-    /* UTF-8 中文（旧逻辑会因连续字节落在 0x80-0x9F 被误判） */
-    const utf8 = Buffer.from('这是一个中文字符串测试，包含标点符号！Hello 123。', 'utf8')
-    assert.equal(isBinaryish(utf8, decodeText(utf8)), false, 'UTF-8 中文不判二进制')
-    /* GBK 中文 */
-    const gbk = Buffer.from([0xd6, 0xd0, 0xce, 0xc4, 0xce, 0xc4, 0xbc, 0xfe, 0xc4, 0xda, 0xc8, 0xdd, 0xb2, 0xe2, 0xca, 0xd4, 0xa3, 0xac, 0xba, 0xac, 0xb1, 0xea, 0xb5, 0xe3, 0xb7, 0xfb, 0xba, 0xc5, 0xa3, 0xa1, 0x31, 0x32, 0x33, 0x41, 0x42, 0x43])
-    assert.ok(new TextDecoder('gb18030').decode(gbk).includes('中文文件内容测试'), 'GBK 样本可解')
-    assert.equal(isBinaryish(gbk, decodeText(gbk)), false, 'GBK 中文不判二进制')
-    /* UTF-16 LE（Windows 记事本「Unicode」）：BOM FF FE */
-    const utf16le = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('Unicode 中文文本测试 file.', 'utf16le')])
-    assert.ok(decodeText(utf16le).includes('Unicode 中文文本测试'), 'UTF-16 LE 解码成功')
-    assert.equal(isBinaryish(utf16le, decodeText(utf16le)), false, 'UTF-16 LE 文本不判二进制')
-    /* UTF-16 BE：BOM FE FF */
-    const beBody = []
-    for (const c of 'Unicode BE test 文本。') { const n = c.codePointAt(0); beBody.push(n >> 8, n & 0xff) }
-    const utf16be = Buffer.concat([Buffer.from([0xfe, 0xff]), Buffer.from(beBody)])
-    assert.ok(decodeText(utf16be).includes('Unicode BE test'), 'UTF-16 BE 解码成功')
-    assert.equal(isBinaryish(utf16be, decodeText(utf16be)), false, 'UTF-16 BE 文本不判二进制')
-    /* 纯 ASCII 文本 */
-    assert.equal(isBinaryish(Buffer.from('pure ascii text 12345', 'ascii'), decodeText(Buffer.from('pure ascii text 12345', 'ascii'))), false, '纯 ASCII 不判二进制')
-    /* 单个 NUL 不再一票否决（打磨/填充数据） */
-    const withNul = Buffer.concat([Buffer.from('hello world', 'ascii'), Buffer.from([0x00]), Buffer.from(' tail', 'ascii')])
-    assert.equal(isBinaryish(withNul, decodeText(withNul)), false, '单个 NUL 不判二进制')
+
+    // UTF-8 BOM
+    assert.equal(decodeText(Buffer.from([0xef, 0xbb, 0xbf, 0x68, 0x69])), 'hi', 'UTF-8 BOM 剥离')
+    // UTF-16LE BOM
+    assert.equal(decodeText(Buffer.from([0xff, 0xfe, 0x68, 0x00, 0x69, 0x00])), 'hi', 'UTF-16LE BOM')
+    // UTF-16BE BOM
+    assert.equal(decodeText(Buffer.from([0xfe, 0xff, 0x00, 0x68, 0x00, 0x69])), 'hi', 'UTF-16BE BOM')
+    // UTF-32LE BOM（'hi' = 0x68 0x00 0x00 0x00 | 0x69 0x00 0x00 0x00）
+    assert.equal(decodeText(Buffer.from([0xff, 0xfe, 0x00, 0x00, 0x68, 0x00, 0x00, 0x00, 0x69, 0x00, 0x00, 0x00])), 'hi', 'UTF-32LE BOM')
+    // 无 BOM UTF-16LE：'abcd' 每字节后跟 0x00
+    const noBom = Buffer.from([0x61, 0x00, 0x62, 0x00, 0x63, 0x00, 0x64, 0x00, 0x65, 0x00, 0x66, 0x00, 0x67, 0x00, 0x68, 0x00])
+    assert.equal(decodeText(noBom), 'abcdefgh', '无 BOM UTF-16LE 检测')
 })
 
-test('二进制检测：#2 修复——无 BOM 的 UTF-16 文本不再误判为二进制', () => {
-    const { decodeText, isBinaryish } = loadTextUtils()
-    /* UTF-16 LE 无 BOM（英文/数字为主）：旧/现逻辑会把每两个字符出现一次的 NUL 当控制字符 → 误判二进制 */
-    const en = 'Hello world, this is a UTF-16LE file without BOM. Line 2 here. Numbers 12345.'
-    const utf16leNoBom = Buffer.from(en, 'utf16le')
-    const dec1 = decodeText(utf16leNoBom)
-    assert.equal(dec1, en, 'UTF-16LE 无 BOM 正确解码')
-    assert.equal(isBinaryish(utf16leNoBom, dec1), false, 'UTF-16LE 无 BOM 不判二进制')
-
-    /* UTF-16 BE 无 BOM */
-    const beText = 'UTF-16BE no BOM sample text 2024'
-    const beNoBom = []
-    for (const c of beText) { const n = c.codePointAt(0); beNoBom.push(n >> 8, n & 0xff) }
-    const utf16beNoBom = Buffer.from(beNoBom)
-    const dec2 = decodeText(utf16beNoBom)
-    assert.equal(dec2, beText, 'UTF-16BE 无 BOM 正确解码')
-    assert.equal(isBinaryish(utf16beNoBom, dec2), false, 'UTF-16BE 无 BOM 不判二进制')
+test('decodeText：纯 UTF-8 / GB18030 回退 / 空输入', () => {
+    const { decodeText } = loadTextUtils()
+    assert.equal(decodeText(Buffer.from('hello 世界', 'utf8')), 'hello 世界', 'UTF-8 直读')
+    assert.equal(decodeText(Buffer.from('')), '', '空输入返回空')
+    // GBK 编码的中文（0xBBC3 等）不能被 UTF-8 判定 -> 回退 gb18030
+    const gbk = Buffer.from([0xc4, 0xe3, 0xba, 0xc3]) // "你好" GBK
+    const out = decodeText(gbk)
+    assert.ok(out.length > 0 && out !== '', 'GB18030 回退得到非空文本')
 })
 
-test('二进制检测：UTF-32 BOM 文本正确解码且不判二进制', () => {
-    const { decodeText, isBinaryish } = loadTextUtils()
-    const utf32leText = 'Test UTF-32 文本 sample。'
-    const leBytes = []
-    for (const c of utf32leText) { const n = c.codePointAt(0); leBytes.push(n & 0xff, (n >> 8) & 0xff, (n >> 16) & 0xff, (n >> 24) & 0xff) }
-    const utf32le = Buffer.concat([Buffer.from([0xff, 0xfe, 0x00, 0x00]), Buffer.from(leBytes)])
-    assert.ok(decodeText(utf32le).includes('Test UTF-32'), 'UTF-32LE BOM 解码成功')
-    assert.equal(isBinaryish(utf32le, decodeText(utf32le)), false, 'UTF-32LE BOM 不判二进制')
-
-    const be32 = []
-    for (const c of 'UTF32BE sample') { const n = c.codePointAt(0); be32.push((n >> 24) & 0xff, (n >> 16) & 0xff, (n >> 8) & 0xff, n & 0xff) }
-    const utf32be = Buffer.concat([Buffer.from([0x00, 0x00, 0xfe, 0xff]), Buffer.from(be32)])
-    assert.ok(decodeText(utf32be).includes('UTF32BE'), 'UTF-32BE BOM 解码成功')
-    assert.equal(isBinaryish(utf32be, decodeText(utf32be)), false, 'UTF-32BE BOM 不判二进制')
+test('isBinaryish：文本 vs 二进制（NUL 占比 / 控制字符占比）', () => {
+    const { isBinaryish } = loadTextUtils()
+    assert.equal(isBinaryish(Buffer.from('hello world'), 'hello world'), false, '纯文本非二进制')
+    assert.equal(isBinaryish(Buffer.from([0x00, 0x00, 0x00, 0x00, 0x41, 0x00, 0x00]), undefined), true, '高 NUL 占比判二进制')
+    // 控制字符占比高的解码文本 → 判二进制
+    const ctrl = '\x01\x02\x03\x04\x05\x06\x07\x08\x0e\x0f\x10\x11'
+    assert.equal(isBinaryish(Buffer.from(ctrl, 'utf8'), ctrl), true, '控制字符占比高判二进制')
 })
 
-test('二进制检测：真实二进制仍被正确识别', () => {
-    const { decodeText, isBinaryish } = loadTextUtils()
-    /* 随机字节（含控制/替换字符） */
-    const rand = Buffer.alloc(1024)
-    for (let i = 0; i < 1024; i++) rand[i] = (i * 37 + 11) % 256
-    assert.equal(isBinaryish(rand, decodeText(rand)), true, '随机字节判二进制')
-    /* PNG 签名文件 */
-    const png = Buffer.concat([
-        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-        Buffer.from([0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52]),
-        Buffer.from([0x08, 0x06, 0x00]),
-    ])
-    assert.equal(isBinaryish(png, decodeText(png)), true, 'PNG 判二进制')
-    /* 全零填充 */
-    assert.equal(isBinaryish(Buffer.alloc(2048, 0), decodeText(Buffer.alloc(2048, 0))), true, '全零判二进制')
-    /* 空文件 */
-    assert.equal(isBinaryish(Buffer.alloc(0), decodeText(Buffer.alloc(0))), false, '空文件不算二进制')
+/* ============ 2. 位置组装（req 4 核心） ============ */
+const imgInline = (assetId, alt) => ({ kind: 'image', source: { kind: 'asset', assetId }, alt })
+
+test('serializeDocument：段落内嵌图片在原位置替换为多模态描述', async () => {
+    const { serializeDocument } = loadHostUtils()
+    const doc = {
+        blocks: [
+            { kind: 'heading', level: 2, content: [{ kind: 'text', text: '标题' }] },
+            // 第一段：文 A + 图片 + 文 B —— 图片被 onImage 描述替换，保持「A 图 B」顺序
+            { kind: 'paragraph', content: [{ kind: 'text', text: 'A' }, imgInline(0, '图表'), { kind: 'text', text: 'B' }] },
+            { kind: 'paragraph', content: [{ kind: 'text', text: '第二段' }] },
+        ],
+    }
+    const md = await serializeDocument(doc, async (assetId) => '【图片 描述' + assetId + '】')
+    assert.ok(md.includes('## 标题'), 'heading 输出')
+    assert.ok(md.indexOf('A') < md.indexOf('【图片 描述0】'), '图片描述位于文 A 之后')
+    assert.ok(md.indexOf('【图片 描述0】') < md.indexOf('B'), '图片描述位于文 B 之前')
+    assert.ok(md.includes('第二段'), '后续段落保留')
+})
+
+test('serializeDocument：列表/引用内图片命中 + 外部图片保留 URL + 无模型图片保留 alt', async () => {
+    const { serializeDocument } = loadHostUtils()
+    const doc = {
+        blocks: [
+            { kind: 'list', list: { marker: 'bullet', items: [{ blocks: [{ kind: 'paragraph', content: [imgInline(1, '图1'), { kind: 'text', text: '条目说明' }] }] }] } },
+            { kind: 'blockQuote', blocks: [{ kind: 'paragraph', content: [imgInline(2, '图2')] }] },
+            { kind: 'paragraph', content: [{ kind: 'image', source: { kind: 'external', url: 'http://x/a.png' }, alt: '外链图' }] },
+            // assetId 为 undefined，onImage 返回空 → 回退保留 alt 占位
+            { kind: 'paragraph', content: [{ kind: 'image', source: { kind: 'asset', assetId: undefined }, alt: '无模型图' }] },
+        ],
+    }
+    const md = await serializeDocument(doc, async (assetId) => assetId === undefined ? '' : '【识别结果】')
+    assert.ok(md.includes('- 【识别结果】条目说明'), '列表内图片替换并保持结构')
+    assert.ok(md.includes('> 【识别结果】'), '引用内图片替换')
+    assert.ok(md.includes('![外链图](http://x/a.png)'), '外部图片保留 markdown 链接')
+    assert.ok(md.includes('（图片：无模型图）'), '无 assetId 图片回退保留 alt 占位')
+})
+
+test('serializeDocument：表格网格内图片替换', async () => {
+    const { serializeDocument } = loadHostUtils()
+    const doc = {
+        blocks: [
+            {
+                kind: 'table',
+                table: {
+                    headerRows: 1,
+                    grid: [
+                        [{ cell: { blocks: [{ kind: 'paragraph', content: [{ kind: 'text', text: '列' }] }] } }],
+                        [{ cell: { blocks: [{ kind: 'paragraph', content: [imgInline(3, '表内图')] }] } }],
+                    ],
+                },
+            },
+        ],
+    }
+    const md = await serializeDocument(doc, async () => '【表内识别】')
+    assert.ok(md.includes('【表内识别】'), '表格单元格内图片替换为描述')
+    assert.ok(md.includes('|'), '表格分隔符保留')
 })

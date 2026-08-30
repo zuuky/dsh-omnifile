@@ -2,10 +2,9 @@
  * 宿主配置：settings schema（Config）、默认常量与运行期可变限额。
  */
 import z from '@deepseek-ai/schemastery';
-export declare const VARIANT_PREFIX = "omnifile-";
-export declare const VARIANT_SUFFIX = " (Omnifile)";
-/** 统一描述提示词兜底（describeImage / effectivePrompt / processDocument / convertBlocks 共用）。 */
+/** 统一描述提示词兜底（configured describePrompt 缺省）。 */
 export declare const DEFAULT_DESCRIBE_PROMPT = "\u8BF7\u6309\u8981\u6C42\u63CF\u8FF0\u8FD9\u5F20\u56FE\u7247\u3002";
+/** 识图时的系统提示词（无图片能力模型的替代说明）。 */
 export declare const DESCRIBE_SYSTEM: string;
 /** 请求 JSON body 上限（进程/状态/打开等小型请求用）；上传走 /save 按 maxFileBytes 单独放大。 */
 export declare const MAX_REQUEST_BODY_BYTES: number;
@@ -21,45 +20,25 @@ export declare function describeCacheLimit(): number;
 export declare function syncRunLimits(cfg: Record<string, any>): void;
 export declare const Config: z<Schemastery.ObjectS<{
     providerRef: z<string, string>;
-    reasoningEffort: z<string, string>;
-    thinking: z<boolean, boolean>;
     describePrompt: z<string, string>;
-    enableVariants: z<boolean, boolean>;
     timeoutMs: z<number, number>;
     maxFileBytes: z<number, number>;
-    maxDocImages: z<number, number>;
-    docMaxChars: z<number, number>;
     concurrency: z<number, number>;
     temperature: z<number, number>;
-    topP: z<number, number>;
     maxTokens: z<number, number>;
-    describeCacheMax: z<number, number>;
-    maxNameChars: z<number, number>;
     maxBatchFiles: z<number, number>;
-    maxBatchImages: z<number, number>;
-    progressPollMs: z<number, number>;
     logLevel: z<string, string>;
     pdfScan: z<string, string>;
     pdfPython: z<string, string>;
 }>, Schemastery.ObjectT<{
     providerRef: z<string, string>;
-    reasoningEffort: z<string, string>;
-    thinking: z<boolean, boolean>;
     describePrompt: z<string, string>;
-    enableVariants: z<boolean, boolean>;
     timeoutMs: z<number, number>;
     maxFileBytes: z<number, number>;
-    maxDocImages: z<number, number>;
-    docMaxChars: z<number, number>;
     concurrency: z<number, number>;
     temperature: z<number, number>;
-    topP: z<number, number>;
     maxTokens: z<number, number>;
-    describeCacheMax: z<number, number>;
-    maxNameChars: z<number, number>;
     maxBatchFiles: z<number, number>;
-    maxBatchImages: z<number, number>;
-    progressPollMs: z<number, number>;
     logLevel: z<string, string>;
     pdfScan: z<string, string>;
     pdfPython: z<string, string>;

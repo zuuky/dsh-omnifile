@@ -1,144 +1,132 @@
 /**
- * dsh-omnifile 多模态识图（vision）功能块回归测试（node:test）
+ * dsh-omnifile 多模态识图（vision）回归测试（node:test）
  * 运行：node --test test/vision.test.mjs
  *
- * 覆盖：多模态候选模型枚举（全面列出已注册 provider 的模型，含 image 标注、
- *       omnifile-* 变体跳过、profile 回退）与 providerRef 解析（内置 DeepSeek 回退 /
- *       自定义提供商）。实现位于 features/vision/host/{models,describe}.ts。
+ * 覆盖（针对 0.1.2-alpha.1 重构实现）：
+ *  - providerRef 解析：格式、非法输入、provider 名反查（settingsNs → route）；
+ *  - resolveProvider：由 cfg.providerRef 求 {provider, model}，缺失/非法抛可操作错误；
+ *  - enumerateModels：枚举候选多模态模型（image 标注、ref 合成、omnifile-* 变体跳过）；
+ *  - createLimiter：并发限制器（不拒绝、排队等待，识图并发默认 10 的底层）。
+ * 实现从 lib/index.js（宿主 bundle）按源码提取纯函数：parseProviderRef / resolveProviderName /
+ * resolveProvider / enumerateModels / createLimiter。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { loadModelUtils, makeModelCtx } from './helpers.mjs'
+import { loadVisionUtils } from './helpers.mjs'
 
-/* ============ 1. 多模态模型枚举（#4）：全面列出已注册 provider 的模型 ============ */
-test('模型枚举：全面列出已注册 provider 的模型（DSH 内置 DeepSeek + 自定义 pi-ai，含 image 标注）', async () => {
-    const { enumerateModels } = loadModelUtils()
-    const ctx = makeModelCtx({
-        settings: {
-            'llm-deepseek': {
-                models: [
-                    { id: 'deepseek-v4-flash', name: 'DeepSeek-V4-Flash', contextWindow: 1000000 },
-                    { id: 'deepseek-v4-pro', name: 'DeepSeek-V4-Pro', contextWindow: 1000000 },
-                    { id: 'deepseek-v4-flash-vision-exp', name: 'DeepSeek-V4-Vision', contextWindow: 1000000 },
-                ],
-            },
-            'llm-pi-ai': {
-                providers: {
-                    vllm: { displayName: 'local-ds-v4', apiKeyEnv: 'VLLM_API_KEY', baseURL: 'http://a/v1', defaultInput: ['text'], models: [{ id: 'general-model', name: 'local-ds-v4' }] },
-                    vision: { displayName: 'local-vision', apiKeyEnv: 'VISION_API_KEY', baseURL: 'http://b/v1', defaultInput: ['text', 'image'], models: [{ id: 'general-model', name: 'local-vision' }] },
-                },
-            },
-        },
-        llm: {
-            directory: [
-                { provider: 'deepseek-official', displayName: 'DeepSeek', settingsNs: 'llm-deepseek', settingsPath: [] },
-                { provider: 'vllm', displayName: 'local-ds-v4', settingsNs: 'llm-pi-ai', settingsPath: ['providers', 'vllm'] },
-                { provider: 'vision', displayName: 'local-vision', settingsNs: 'llm-pi-ai', settingsPath: ['providers', 'vision'] },
-            ],
-            providers: [
+const {
+    parseProviderRef, resolveProviderName, resolveProvider, extnameOfMedia, enumerateModels, looksVision, createLimiter,
+} = loadVisionUtils()
+
+/* ============ 1. providerRef 解析 ============ */
+test('parseProviderRef：`<ns>/<provider>/<model>` → {provider, model}；非法输入 → null', () => {
+    assert.deepEqual(parseProviderRef('llm-pi-ai/vision/general-model'), { provider: 'vision', model: 'general-model' })
+    assert.deepEqual(parseProviderRef('llm-deepseek/deepseek-official/deepseek-v4-flash'), { provider: 'deepseek-official', model: 'deepseek-v4-flash' })
+    // 模型 id 本身含 `/` 时，取前两个段为 provider，余下拼回 model
+    assert.deepEqual(parseProviderRef('a/b/c/d'), { provider: 'b', model: 'c/d' })
+    assert.equal(parseProviderRef(''), null, '空字符串')
+    assert.equal(parseProviderRef('a/b'), null, '少于三段')
+    assert.equal(parseProviderRef(undefined), null, 'undefined')
+})
+
+/* ============ 2. provider 名反查（settingsNs → route） ============ */
+test('resolveProviderName：settingsNs 匹配 entry 反查 route；无目录/未匹配回退 parsed.provider', () => {
+    const directory = [
+        { provider: 'deepseek-official', displayName: 'DeepSeek', settingsNs: 'llm-deepseek', settingsPath: [] },
+        { provider: 'vision', displayName: 'local-vision', settingsNs: 'llm-pi-ai', settingsPath: ['providers', 'vision'] },
+    ]
+    const ctx = { get: (k) => k === 'llm' ? { listConfigurableProviders: () => directory } : undefined }
+
+    // deepseek：settingsPath 空 → 回退 entry.provider
+    assert.equal(resolveProviderName(ctx, 'llm-deepseek/deepseek-official/deepseek-v4-flash'), 'deepseek-official')
+    // pi-ai vision：settingsPath[1] = 'vision'
+    assert.equal(resolveProviderName(ctx, 'llm-pi-ai/vision/general-model'), 'vision')
+    // 未匹配 ns → null（由 resolveProvider 回退 parsed.provider）
+    assert.equal(resolveProviderName(ctx, 'unknown/ns/model'), null)
+    // llm 服务缺失 → null
+    assert.equal(resolveProviderName({ get: () => undefined }, 'a/b/c'), null)
+})
+
+/* ============ 3. resolveProvider（cfg.providerRef → {provider, model}） ============ */
+test('resolveProvider：由 providerRef 求 provider/model；缺失与非法抛可操作错误', async () => {
+    const ctx = { get: (k) => k === 'llm' ? { listConfigurableProviders: () => [] } : undefined }
+    const ok = await resolveProvider(ctx, { providerRef: 'llm-pi-ai/vision/general-model' })
+    assert.deepEqual(ok, { provider: 'vision', model: 'general-model' })
+
+    await assert.rejects(() => resolveProvider(ctx, { providerRef: '' }), /未配置多模态模型/, '缺失抛可操作错误')
+    await assert.rejects(() => resolveProvider(ctx, {}), /未配置多模态模型/, '无 providerRef 抛错')
+    await assert.rejects(() => resolveProvider(ctx, { providerRef: 'bad/ref' }), /providerRef=/, '非法格式抛错')
+})
+
+/* ============ 4. enumerateModels（候选目录） ============ */
+test('enumerateModels：列出已注册 provider 模型，image 标注 + ref 合成 + 跳过 omnifile-* 变体', async () => {
+    const directory = [
+        { provider: 'deepseek-official', displayName: 'DeepSeek', settingsNs: 'llm-deepseek', settingsPath: [] },
+        { provider: 'vision', displayName: 'local-vision', settingsNs: 'llm-pi-ai', settingsPath: ['providers', 'vision'] },
+    ]
+    const providerModels = {
+        'deepseek-official': [
+            { id: 'deepseek-v4-flash', name: 'DeepSeek-V4-Flash', inputModalities: ['text'] },
+            { id: 'deepseek-v4-flash-vision-exp', name: 'DeepSeek-V4-Vision', inputModalities: ['text'] },
+        ],
+        vision: [{ id: 'general-model', name: 'local-vision', inputModalities: ['text', 'image'] }],
+        'omnifile-vision': [{ id: 'general-model', name: 'x', inputModalities: ['text', 'image'] }],
+    }
+    const ctx = {
+        get: (k) => k === 'llm' ? {
+            listConfigurableProviders: () => directory,
+            listProviders: async () => [
                 { id: 'deepseek-official', name: 'DeepSeek' },
-                { id: 'vllm', name: 'local-ds-v4' },
                 { id: 'vision', name: 'local-vision' },
-                { id: 'omnifile-vllm', name: 'local-ds-v4 (Omnifile)' }, /* 本插件变体，应被跳过 */
+                { id: 'omnifile-vision', name: 'x' },
             ],
-            providerModels: {
-                'deepseek-official': [
-                    { provider: 'deepseek-official', id: 'deepseek-v4-flash', name: 'DeepSeek-V4-Flash', inputModalities: ['text'] },
-                    { provider: 'deepseek-official', id: 'deepseek-v4-pro', name: 'DeepSeek-V4-Pro', inputModalities: ['text'] },
-                    { provider: 'deepseek-official', id: 'deepseek-v4-flash-vision-exp', name: 'DeepSeek-V4-Vision', inputModalities: ['text'] },
-                ],
-                vllm: [{ provider: 'vllm', id: 'general-model', name: 'local-ds-v4', inputModalities: ['text'] }],
-                vision: [{ provider: 'vision', id: 'general-model', name: 'local-vision', inputModalities: ['text', 'image'] }],
-                'omnifile-vllm': [{ provider: 'omnifile-vllm', id: 'general-model', name: 'local-ds-v4 (Omnifile)', inputModalities: ['text', 'image'] }],
-            },
-        },
-    })
+            listModels: async (p) => providerModels[p] ?? [],
+        } : undefined,
+    }
     const list = await enumerateModels(ctx)
-    const ids = list.map((m) => m.ref)
     const byRef = Object.fromEntries(list.map((m) => [m.ref, m]))
 
-    /* DSH 内置 DeepSeek 模型必须出现 */
-    assert.ok(ids.includes('llm-deepseek/deepseek-official/deepseek-v4-flash'), 'DeepSeek v4-flash 出现')
-    assert.ok(ids.includes('llm-deepseek/deepseek-official/deepseek-v4-pro'), 'DeepSeek v4-pro 出现')
-    assert.ok(ids.includes('llm-deepseek/deepseek-official/deepseek-v4-flash-vision-exp'), 'DeepSeek v4-flash-vision-exp 出现')
-    assert.equal(byRef['llm-deepseek/deepseek-official/deepseek-v4-flash'].image, false, 'DeepSeek 纯文本 → image=false')
-    assert.equal(byRef['llm-deepseek/deepseek-official/deepseek-v4-flash'].providerDisplay, 'DeepSeek', 'DeepSeek 显示名')
-    /* 用户在设置里显式声明的视觉模型（adapter 报 text-only）→ 按名称/ID 视觉关键字推断为 image=true */
-    assert.equal(byRef['llm-deepseek/deepseek-official/deepseek-v4-flash-vision-exp'].image, true, 'deepseek-v4-flash-vision-exp 推断为视觉模型')
-
-    /* 自定义 pi-ai 的 vllm（文本）与 vision（图片）都出现 */
-    assert.ok(ids.includes('llm-pi-ai/vllm/general-model'), 'pi-ai vllm 出现')
-    assert.ok(ids.includes('llm-pi-ai/vision/general-model'), 'pi-ai vision 出现')
-    assert.equal(byRef['llm-pi-ai/vllm/general-model'].image, false, 'vllm 纯文本 → image=false')
-    assert.equal(byRef['llm-pi-ai/vision/general-model'].image, true, 'vision 支持图片 → image=true')
-    assert.equal(byRef['llm-pi-ai/vision/general-model'].baseURL, 'http://b/v1', 'baseURL 从 profile 关联')
-
-    /* 本插件 omnifile-* 变体必须被跳过 */
-    assert.ok(!ids.some((ref) => ref.includes('/omnifile-')), 'omnifile-* 变体不出现')
+    assert.equal(byRef['llm-deepseek/deepseek-official/deepseek-v4-flash'].image, false, '纯文本模型 → image=false')
+    // 模型名含 vision 关键字 → 推断为 image
+    assert.equal(byRef['llm-deepseek/deepseek-official/deepseek-v4-flash-vision-exp'].image, true, '名称含 vision 推断 image')
+    assert.equal(byRef['llm-pi-ai/vision/general-model'].image, true, 'inputModalities 含 image → image=true')
+    assert.equal(byRef['llm-pi-ai/vision/general-model'].provider, 'vision', 'provider 路由=settingsPath[1]')
+    // omnifile-* 变体跳过
+    assert.ok(!list.some((m) => String(m.provider).startsWith('omnifile-')), 'omnifile-* 变体不出现')
+    // llm 服务缺失 → 空
+    const empty = await enumerateModels({ get: () => undefined })
+    assert.equal(Array.isArray(empty) ? empty.length : 0, 0, 'llm 缺失返回空不崩溃')
 })
 
-test('模型枚举：adapter 未公布时回退 settings profile 显式模型；provider 目录为空时不崩溃', async () => {
-    const { enumerateModels } = loadModelUtils()
-    /* 只有 settings profile 显式声明模型、adapter 目录不可用（llm 服务缺失） */
-    const ctxNoLlm = {
-        settings: { get: (ns) => (ns === 'llm-pi-ai' ? { providers: { vision: { displayName: 'v', baseURL: 'http://x', defaultInput: ['text', 'image'], models: [{ id: 'm1', name: 'M1' }] } } } : undefined) },
-        get: () => undefined,
-    }
-    const list1 = await enumerateModels(ctxNoLlm)
-    assert.equal(list1.length, 0, 'llm 服务缺失时返回空（不崩溃）')
-
-    /* adapter 有目录但某个 provider 的 listModels 抛错 → 回退 profile 显式模型 */
-    const ctx = makeModelCtx({
-        settings: {
-            'llm-pi-ai': { providers: { vision: { displayName: 'v', baseURL: 'http://x', defaultInput: ['text', 'image'], models: [{ id: 'm1', name: 'M1' }] } } },
-        },
-        llm: {
-            directory: [{ provider: 'vision', displayName: 'v', settingsNs: 'llm-pi-ai', settingsPath: ['providers', 'vision'] }],
-            providers: [],
-            providerModels: {},
-        },
-    })
-    /* 让 listProviders 返回空，但 settings profile 里有显式模型（profile 回退仍应列出、去重） */
-    const list2 = await enumerateModels(ctx)
-    assert.ok(list2.some((m) => m.ref === 'llm-pi-ai/vision/m1'), 'profile 显式模型被枚举')
-    assert.equal(list2.find((m) => m.ref === 'llm-pi-ai/vision/m1').image, true, 'profile 模型 image 标注来自 defaultInput')
+test('looksVision：模型名/ID 含视觉关键字', () => {
+    assert.equal(looksVision('qwen-vl', 'Qwen-VL'), true, 'vl 命中')
+    assert.equal(looksVision('gpt-4o-mini', 'GPT-4o mini'), false, '无视觉关键字')
+    assert.equal(looksVision('deepseek-v4-flash-vision-exp', 'DeepSeek-V4-Vision'), true, 'vision 命中')
 })
 
-test('providerRef 解析：DSH 内置 DeepSeek 无 settings profile 时回退默认端点/凭据；自定义 provider 正常解析', async () => {
-    const { resolveConfiguredProvider } = loadModelUtils()
-    /* 内置 DeepSeek：settings 无 llm-deepseek 小节 → 回退官方默认 */
-    const ctxDeep = makeModelCtx({
-        settings: {},
-        llm: { directory: [{ provider: 'deepseek-official', displayName: 'DeepSeek', settingsNs: 'llm-deepseek', settingsPath: [] }] },
+/* ============ 5. createLimiter：并发限制不拒绝 ============ */
+test('createLimiter：limit=2 时最多 2 个并发，等位动态恢复', async () => {
+    const limit = createLimiter(2)
+    let active = 0
+    let peak = 0
+    const run = (ms) => limit(async () => {
+        active += 1
+        peak = Math.max(peak, active)
+        await new Promise((r) => setTimeout(r, ms))
+        active -= 1
+        return 'ok'
     })
-    const r1 = await resolveConfiguredProvider(ctxDeep, 'llm-deepseek/deepseek-official/deepseek-v4-flash')
-    assert.ok(r1, '内置 provider 可解析')
-    assert.equal(r1.baseUrl, 'https://api.deepseek.com', '默认端点')
-    assert.equal(r1.credential, 'DEEPSEEK_API_KEY', '默认凭据引用')
-    assert.equal(r1.model, 'deepseek-v4-flash', '模型透传')
+    const results = await Promise.all([run(20), run(20), run(20), run(20), run(20)])
+    assert.equal(peak, 2, '并发峰值不超过 2')
+    assert.deepEqual(results, ['ok', 'ok', 'ok', 'ok', 'ok'], '全部任务完成')
+})
 
-    /* 内置 DeepSeek：settings 显式配置 baseURL → 优先用配置 */
-    const ctxDeep2 = makeModelCtx({
-        settings: { 'llm-deepseek': { baseURL: 'http://gw/deepseek', apiKeyEnv: 'MY_KEY' } },
-        llm: { directory: [{ provider: 'deepseek-official', displayName: 'DeepSeek', settingsNs: 'llm-deepseek', settingsPath: [] }] },
-    })
-    const r2 = await resolveConfiguredProvider(ctxDeep2, 'llm-deepseek/deepseek-official/deepseek-v4-pro')
-    assert.ok(r2)
-    assert.equal(r2.baseUrl, 'http://gw/deepseek', '优先 settings baseURL')
-    assert.equal(r2.credential, 'MY_KEY', '优先 settings apiKeyEnv')
-
-    /* 自定义 pi-ai vision：从 providers.vision profile 解析 */
-    const ctxPi = makeModelCtx({
-        settings: { 'llm-pi-ai': { providers: { vision: { displayName: 'v', baseURL: 'http://b/v1', apiKeyEnv: 'VISION_API_KEY' } } } },
-        llm: { directory: [{ provider: 'vision', displayName: 'v', settingsNs: 'llm-pi-ai', settingsPath: ['providers', 'vision'] }] },
-    })
-    const r3 = await resolveConfiguredProvider(ctxPi, 'llm-pi-ai/vision/general-model')
-    assert.ok(r3)
-    assert.equal(r3.baseUrl, 'http://b/v1', 'pi-ai baseURL')
-    assert.equal(r3.credential, 'VISION_API_KEY', 'pi-ai apiKeyEnv')
-    assert.equal(r3.model, 'general-model', 'pi-ai 模型透传')
-
-    /* 无效目录：无匹配 entry → null */
-    const r4 = await resolveConfiguredProvider(ctxPi, 'unknown/ns/model')
-    assert.equal(r4, null, '无法解析返回 null')
+/* ============ 6. extnameOfMedia ============ */
+test('extnameOfMedia：mediaType → 扩展名', () => {
+    assert.equal(extnameOfMedia('image/png'), '.png')
+    assert.equal(extnameOfMedia('image/jpeg'), '.jpg')
+    assert.equal(extnameOfMedia('image/webp'), '.webp')
+    assert.equal(extnameOfMedia('image/gif'), '.gif')
+    assert.equal(extnameOfMedia('image/bmp'), '.bmp')
+    assert.equal(extnameOfMedia('application/octet-stream'), '.img')
 })

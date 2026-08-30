@@ -1,94 +1,73 @@
 /**
- * dsh-omnifile 宿主端 apply 集成冒烟（DSH 0.1.2-alpha.1 适配后）。
+ * dsh-omnifile 宿主端 apply() 集成冒烟（DSH 0.1.2-alpha.1 适配后）。
  *
- * 用桩服务模拟桌面宿主组合（webServer/tools/settings/credentials/sessions/llm），
- * 完整执行 lib/index.js 的 apply()，验证：
+ * 用桩服务模拟桌面宿主组合（settings / webServer / llm / credentials / sessions），
+ * 完整执行 lib/index.js 的 apply()，验证并锁定「不再注册任何工具」这一关键约束：
  *   1. apply 不抛错、返回 disposer；
  *   2. settings.register 注册了 omnifile 命名空间；
- *   3. tools.register 注册了 dshomnifile 工具；
- *   4. 各功能块的 webServer 路由全部注册（common-js 1 + file-intake 2(save/mention)
- *      + file-parsing 2 + vision 1 + chat-card 2 + settings 2 = 10 条 exact 路由）。
+ *   3. 注册了 8 条 /api/omnifile/* 精确路由（save/process/status/cancel/parsed/open/config/models）；
+ *   4. 不注册任何 ctx.tools（与官方 read/read_image 不冲突，req 9）；
+ *   5. disposer 可调用且不抛错。
  */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
 import { apply } from '../lib/index.js'
 
-const routes = []
-const toolDefs = []
-const settingsNs = []
+const EXPECTED_ROUTE_PATHS = [
+    '/api/omnifile/save',
+    '/api/omnifile/process',
+    '/api/omnifile/status',
+    '/api/omnifile/cancel',
+    '/api/omnifile/parsed',
+    '/api/omnifile/open',
+    '/api/omnifile/config',
+    '/api/omnifile/models',
+]
 
-const ctx = {
-    settings: {
-        get: () => ({}),
-        register: (ns, _schema, _opts) => {
-            settingsNs.push(ns)
+/** 构造宿主 apply() 需要的桩组合。 */
+function makeCtx() {
+    const routes = []
+    const settingsNs = []
+    let toolsCalls = 0
+    const ctx = {
+        settings: {
+            get: () => ({}),
+            register: (ns, _schema, _opts) => { settingsNs.push(ns) },
         },
-    },
-    get: (key) => {
-        switch (key) {
-            case 'webServer':
-                return { register: (route) => { routes.push(route) } }
-            case 'tools':
-                return { register: (definition) => { toolDefs.push(definition) } }
-            case 'credentials':
-                return { resolve: async () => ({ value: '' }) }
-            case 'sessions':
-                return { get: () => undefined }
-            case 'llm':
-                return { listProviders: () => [], listModels: async () => [], registerAdapter: () => () => {} }
-            default:
-                return undefined
-        }
-    },
-    on: () => {},
-    effect: (fn) => {
-        const result = fn()
-        return typeof result === 'function' ? result : () => {}
-    },
-    logger: { info() {}, warn() {}, debug() {}, error() {} },
+        logger: { debug() {}, info() {}, warn() {}, error() {} },
+        get: (key) => {
+            if (key === 'webServer') return { register: (route) => { routes.push(route) } }
+            if (key === 'tools') { toolsCalls += 1; return { register: () => { throw new Error('tools.register must not be called') } } }
+            if (key === 'credentials') return { resolve: async () => ({ value: '' }) }
+            if (key === 'sessions') return { get: () => undefined }
+            if (key === 'llm') return { listProviders: () => [], listModels: async () => [], listConfigurableProviders: () => [] }
+            return undefined
+        },
+        effect: (fn) => { const r = fn(); return typeof r === 'function' ? r : () => {} },
+    }
+    return { ctx, routes, settingsNs, toolsCalls: () => toolsCalls }
 }
 
-const failures = []
-let dispose
-try {
-    dispose = apply(ctx, {})
-} catch (error) {
-    failures.push(`apply threw: ${error.stack || error.message}`)
-}
+test('apply：注册 omnifile 命名空间 + 8 条精确路由 + 不注册任何工具', () => {
+    const { ctx, routes, settingsNs, toolsCalls } = makeCtx()
+    let dispose
+    assert.doesNotThrow(() => { dispose = apply(ctx, {}) }, 'apply 不抛错')
+    assert.equal(typeof dispose, 'function', 'apply 返回 disposer')
 
-if (typeof dispose !== 'function') failures.push('apply did not return a disposer function')
+    assert.ok(settingsNs.includes('omnifile'), 'settings 命名空间为 omnifile，实际：' + JSON.stringify(settingsNs))
 
-if (!settingsNs.includes('omnifile')) failures.push(`settings namespace not registered: ${JSON.stringify(settingsNs)}`)
+    // 路由：8 条 exact，路径集合与顺序一致，handler 为函数
+    assert.equal(routes.length, EXPECTED_ROUTE_PATHS.length, '注册了 ' + EXPECTED_ROUTE_PATHS.length + ' 条路由')
+    const paths = routes.map((r) => r.path)
+    assert.deepEqual(paths, EXPECTED_ROUTE_PATHS, '路由路径集合与顺序一致')
+    for (const r of routes) {
+        assert.equal(r.kind, 'exact', r.path + ' 为 exact')
+        assert.equal(typeof r.handler, 'function', r.path + ' 有 handler')
+    }
 
-const toolNames = toolDefs.map((d) => d && d.name)
-if (toolNames.length !== 1 || toolNames[0] !== 'dshomnifile') {
-    failures.push(`tool registration mismatch: ${JSON.stringify(toolNames)}`)
-}
+    // 关键约束（req 9）：不注册任何工具
+    assert.equal(toolsCalls(), 0, 'apply 从未访问 tools 服务（不注册任何工具）')
 
-const expectedRouteCount = 10
-if (routes.length !== expectedRouteCount) {
-    failures.push(`route count ${routes.length} != expected ${expectedRouteCount}; paths: ${JSON.stringify(routes.map((r) => r.path))}`)
-} else {
-    const bad = routes.filter((r) => r.kind !== 'exact' || typeof r.path !== 'string' || typeof r.handler !== 'function')
-    if (bad.length > 0) failures.push(`route shape mismatch: ${JSON.stringify(bad.map((r) => ({ kind: r.kind, path: r.path })))}`)
-}
-
-if (failures.length > 0) {
-    console.error('HOST BOOT SMOKE FAIL:')
-    for (const f of failures) console.error('  - ' + f)
-    process.exit(1)
-}
-
-console.log('HOST BOOT SMOKE OK')
-console.log('  disposer      = function')
-console.log('  settings ns   =', settingsNs.join(', '))
-console.log('  tool          =', toolNames[0])
-console.log('  routes (' + routes.length + '):')
-for (const r of routes) console.log('    ' + r.kind + ' ' + r.path)
-
-// 清理：disposer 应可调用且不抛错
-try {
-    dispose()
-    console.log('  disposer call = ok')
-} catch (error) {
-    console.error('  disposer call FAILED: ' + error.message)
-    process.exit(1)
-}
+    // disposer 可调用且不抛错
+    assert.doesNotThrow(() => dispose(), 'disposer 可调用')
+})
