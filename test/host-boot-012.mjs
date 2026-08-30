@@ -5,7 +5,7 @@
  * 完整执行 lib/index.js 的 apply()，验证并锁定「不再注册任何工具」这一关键约束：
  *   1. apply 不抛错、返回 disposer；
  *   2. settings.register 注册了 omnifile 命名空间；
- *   3. 注册了 8 条 /api/omnifile/* 精确路由（save/process/status/cancel/parsed/open/config/models）；
+ *   3. 注册了 9 条 /api/omnifile/* 精确路由（save/process/status/cancel/parsed/open/config/models/log）；
  *   4. 不注册任何 ctx.tools（与官方 read/read_image 不冲突，req 9）；
  *   5. disposer 可调用且不抛错。
  */
@@ -22,6 +22,7 @@ const EXPECTED_ROUTE_PATHS = [
     '/api/omnifile/open',
     '/api/omnifile/config',
     '/api/omnifile/models',
+    '/api/omnifile/log',
 ]
 
 /** 构造宿主 apply() 需要的桩组合。 */
@@ -48,7 +49,7 @@ function makeCtx() {
     return { ctx, routes, settingsNs, toolsCalls: () => toolsCalls }
 }
 
-test('apply：注册 omnifile 命名空间 + 8 条精确路由 + 不注册任何工具', () => {
+test('apply：注册 omnifile 命名空间 + 9 条精确路由 + 不注册任何工具', () => {
     const { ctx, routes, settingsNs, toolsCalls } = makeCtx()
     let dispose
     assert.doesNotThrow(() => { dispose = apply(ctx, {}) }, 'apply 不抛错')
@@ -64,7 +65,7 @@ test('apply：注册 omnifile 命名空间 + 8 条精确路由 + 不注册任何
     assert.ok(Array.isArray(inject) && inject.includes('settings'), 'host inject 包含 settings')
     assert.ok(Array.isArray(inject) && inject.includes('llm'), 'host inject 包含 llm')
 
-    // 路由：8 条 exact，路径集合与顺序一致，handler 为函数
+    // 路由：9 条 exact，路径集合与顺序一致，handler 为函数
     assert.equal(routes.length, EXPECTED_ROUTE_PATHS.length, '注册了 ' + EXPECTED_ROUTE_PATHS.length + ' 条路由')
     const paths = routes.map((r) => r.path)
     assert.deepEqual(paths, EXPECTED_ROUTE_PATHS, '路由路径集合与顺序一致')

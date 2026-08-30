@@ -113,6 +113,18 @@ class OmnifileController {
         return () => { this.listeners.delete(fn) }
     }
 
+    /** 遥测：把 client 链路关键事件上报宿主日志（/api/omnifile/log），排障定位用。 */
+    private report(level: 'info' | 'warn' | 'error', tag: string, detail?: Record<string, any>): void {
+        try {
+            if (typeof fetch !== 'function') return
+            fetch('/api/omnifile/log', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ level, message: tag, data: detail }),
+            }).catch(() => {})
+        } catch { /* ignore */ }
+    }
+
     getSnapshot(): number {
         return this.revision
     }
@@ -331,11 +343,13 @@ class OmnifileController {
                 record.status = 'done'
                 record._result = json
                 if (typeof json.parsedPath === 'string' && json.parsedPath !== '') record.parsedPath = json.parsedPath
+                this.report('info', 'process-done', { ref: record.ref, sessionId: record.sessionId, name: String(record.name || '').slice(0, 24), parsedPath: json.parsedPath || '' })
                 this.changed()
                 return json
             } catch (error) {
                 record.status = 'error'
                 record.error = messageOf(error)
+                this.report('warn', 'process-error', { ref: record.ref, sessionId: record.sessionId, error: messageOf(error).slice(0, 200) })
                 this.changed()
                 throw error
             } finally {
@@ -381,6 +395,7 @@ class OmnifileController {
         const refsAtSend = [...this.records.values()]
             .filter((r) => r.sessionId === sid && r.path !== undefined && r.path !== '')
             .map((r) => r.ref)
+        this.report('info', 'send-start', { ref, sessionId: sid, signalAborted: !!signal?.aborted, refsAtSend: refsAtSend.length, rec: record.status })
 
         const existingSig = this._sendSignal.get(sid)
         if (existingSig !== undefined && existingSig !== signal) {
@@ -392,6 +407,7 @@ class OmnifileController {
         if (existingSig === undefined) {
             this._sendSignal.set(sid, signal as AbortSignal)
             this._sendControllers.set(sid, new AbortController())
+            this.report('info', 'send-intent', { sessionId: sid, refsAtSend: refsAtSend.length })
             const self = this
             if (typeof signal?.addEventListener === 'function') {
                 signal.addEventListener('abort', () => {
@@ -423,6 +439,7 @@ class OmnifileController {
             await this.waitSessionParsed(sid, waitCtl, refsAtSend)
         } catch (waitError) {
             /* 取消（再次按下）或提交中止：清理意图并向上抛（官方 settleDetachedFailure 显示取消提示）。 */
+            this.report('warn', 'send-wait-fail', { sessionId: sid, error: messageOf(waitError).slice(0, 200) })
             this._sendSignal.delete(sid)
             this._sendControllers.delete(sid)
             for (const r of this.records.values()) {
@@ -434,6 +451,7 @@ class OmnifileController {
         /* 全部完成后再读取本文件解析结果（startProcess 成功时写入 _result；失败则为 error 态）。 */
         const fresh = this.records.get(ref)
         const json = fresh === undefined ? null : (fresh._result ?? null)
+        this.report('info', 'send-wait-done', { sessionId: sid, ref, status: fresh ? fresh.status : 'gone', refsAtSend: refsAtSend.length })
         /* 文件在本周期内被移除：仅丢弃其标记，不取消发送。 */
         const occs = this.inputFor(sid)?.state?.getSnapshot()?.occurrences
         if (Array.isArray(occs) && !occs.some((o: any) => o && o.source === SOURCE && o.ref === ref)) {
@@ -468,6 +486,7 @@ class OmnifileController {
         for (const r of this.records.values()) {
             if (r.sessionId === sid) { r.awaitingSend = false; r._waitNotified = false }
         }
+        this.report('info', 'send-cancelled', { sessionId: sid })
         this.changed()
     }
 
@@ -503,10 +522,17 @@ class OmnifileController {
                 }
             }
             check()
-            if (settled) return
+            if (settled) {
+                this.report('info', 'send-wait-settled', { sessionId: sid, refsAtSend: refsAtSend.length, note: 'initial' })
+                return
+            }
+            this.report('info', 'send-wait-start', { sessionId: sid, refsAtSend: refsAtSend.length, pending: refsAtSend.filter((r) => { const rec = this.records.get(r); return rec !== undefined && rec.sessionId === sid && rec.status !== 'done' && rec.status !== 'error' }).length })
             const off = this.subscribe(() => {
                 check()
-                if (settled) off()
+                if (settled) {
+                    off()
+                    this.report('info', 'send-wait-settled', { sessionId: sid, refsAtSend: refsAtSend.length, note: 'changed' })
+                }
             })
             controller.signal.addEventListener('abort', () => {
                 off()

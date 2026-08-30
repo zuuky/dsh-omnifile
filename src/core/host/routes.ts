@@ -289,6 +289,27 @@ export function registerRoutes(ctx: any, getConfig: () => Record<string, any>): 
             }
         },
     }), 'dsh-omnifile.models')
+
+    /* ── client 遥测：把浏览器端发送/解析链路关键事件写进 DSH 宿主日志（排障定位用） ── */
+    ctx.effect(() => webServer.register({
+        kind: 'exact',
+        path: '/api/omnifile/log',
+        handler: async (req: any, res: any) => {
+            try {
+                const body = await readJsonBody(req, 64 * 1024)
+                const level = typeof body.level === 'string' ? body.level : 'info'
+                const message = typeof body.message === 'string' ? body.message : ''
+                const data = (body.data && typeof body.data === 'object') ? body.data : undefined
+                const line = '[omnifile-client] ' + message + (data !== undefined ? ' ' + JSON.stringify(data).slice(0, 600) : '')
+                if (level === 'warn') logger.warn(line)
+                else if (level === 'error') logger.error(line)
+                else logger.info(line)
+                return writeJson(res, 200, { ok: true })
+            } catch {
+                return writeJson(res, 200, { ok: true })
+            }
+        },
+    }), 'dsh-omnifile.log')
 }
 
 /** 竞速：任一先完成（取消优先 reject）。 */
