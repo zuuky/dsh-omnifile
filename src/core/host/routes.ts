@@ -10,7 +10,6 @@
  *   models    「设置-模型」可枚举的多模态模型目录（设置页下拉）
  */
 import fs from 'node:fs/promises'
-import os from 'node:os'
 import { spawn } from 'node:child_process'
 import { basename, join } from 'node:path'
 import { messageOf } from '../index.js'
@@ -24,8 +23,12 @@ import { processFile } from './parse.js'
 import { describeImageCached, resolveProvider } from './vision.js'
 import { enumerateModels } from './models.js'
 
-/** client 遥测落盘路径（绝对可见；插件 logger 不进 DSH 日志文件，故直接写临时 JSONL）。 */
-const TELEMETRY_LOG = join(os.tmpdir(), 'dsh-omnifile-client.jsonl')
+/** client 遥测落盘路径（绝对可见；插件 logger 不进 DSH 日志文件，故直接写临时 JSONL）。
+ *  用全局 process.env（vite lib 构建不会为 node:os 生成 import，避免 os undefined）。 */
+const TELEMETRY_LOG = join(
+    (typeof process !== 'undefined' && (process.env.TEMP || process.env.TMP || process.env.TMPDIR)) || '/tmp',
+    'dsh-omnifile-client.jsonl',
+)
 
 /** 解析进行中的取消注册表：token → AbortController。 */
 const cancellations = new Map<string, AbortController>()
