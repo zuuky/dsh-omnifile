@@ -27,7 +27,7 @@ function OmnifileDock(props: any): any {
         ? React.createElement('div', { className: 'omnifile-sendwait' },
             React.createElement('span', { className: 'omnifile-sendwait-icon', 'aria-hidden': 'true' }, '⏳'),
             React.createElement('span', { className: 'omnifile-sendwait-text' },
-                '正在解析文件 ' + doneCount + '/' + sending.length + '：' + currentDetail + '（完成后自动发送）'),
+                '正在解析文件 ' + doneCount + '/' + sending.length + '：' + currentDetail + '（完成后自动发送；此间再次按回车/发送即取消发送）'),
         )
         : null
     const locked = !!(props.input && props.input.phase !== 'plain')

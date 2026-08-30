@@ -95,7 +95,7 @@ function bootClient(overrides = {}) {
     const slotsStub = { register(opts, Component) { registered[opts.name] = { opts, Component }; return {} }, inject(name, factory) { const c2 = { slots: slotsStub }; factory.call(c2) } }
     const ctx = { effect(fn) { return typeof fn === 'function' ? fn() : undefined }, slots: slotsStub, inject() {}, get: (k) => { if (k === 'sessions') return { scope: () => ({}) }; if (k === 'conversation') return { input: { for: () => fakeInput } }; return undefined }, ...(overrides.ctx || {}) }
     const fetchStub = overrides.fetch || (() => Promise.resolve({ json: async () => ({ ok: false }) }))
-    const sandbox = { window, document, MutationObserver, NodeFilter: { SHOW_TEXT: 4 }, console, Promise, Set, Map, Array, Object, String, Date, Math, JSON, RegExp, Number, encodeURIComponent, Symbol, Error, Uint8Array, FileReader: class {}, fetch: fetchStub, setInterval, clearInterval, setTimeout, clearTimeout, ...(overrides.sandbox || {}) }
+    const sandbox = { window, document, MutationObserver, NodeFilter: { SHOW_TEXT: 4 }, console, Promise, Set, Map, Array, Object, String, Date, Math, JSON, RegExp, Number, encodeURIComponent, Symbol, Error, Uint8Array, AbortController, FileReader: class {}, fetch: fetchStub, setInterval, clearInterval, setTimeout, clearTimeout, ...(overrides.sandbox || {}) }
     vm.runInNewContext(clientSrc, sandbox, { filename: 'client.js' })
     const ex = window.__EX__; ex.apply(ctx)
     const dockEntry = registered['conversation.input.dock']

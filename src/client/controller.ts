@@ -74,6 +74,7 @@ class OmnifileController {
     revision = 0
     _parsedCache = new Map<string, Promise<string>>()
     _sendSignal = new Map<string, AbortSignal>()
+    _sendControllers = new Map<string, AbortController>()
     _processRunning = 0
     _processWaiters: Array<() => void> = []
     limits = Object.assign({}, DEFAULT_LIMITS)
@@ -363,7 +364,10 @@ class OmnifileController {
         return run()
     }
 
-    /** 发送期序列化 codec：等该文件解析完成，返回一行 marker 文本（官方提交期 await）。 */
+    /** 发送期序列化 codec：官方提交期并行 await 本文件及同会话其余文件全部解析完成。
+     *  交互语义（与用户要求一致）：
+     *   - 首次进入（无进行中意图）：挂起等待该会话全部文件解析完成 → 完成后返回 marker → 官方自动发送。
+     *   - 等待期间再次触发（新提交 signal）：取消上一个意图（不发送、草稿由官方还原），本次拒绝并提示。 */
     async serialize(ref: string, signal?: AbortSignal): Promise<string> {
         const record = this.records.get(ref)
         if (record === undefined) {
@@ -373,33 +377,36 @@ class OmnifileController {
             return ''
         }
         const sid = record.sessionId
-        /* 防重复发送：同会话已有一次“等待解析完成后发送”的周期 → 拒绝。 */
-        const activeSignal = this._sendSignal.get(sid)
-        if (activeSignal !== undefined && activeSignal !== signal) {
-            return Promise.reject(new Error('已有点发送正在等待文件解析完成，请勿重复点击'))
+        /* 提交时刻同会话的文件集合：只等「这批」，不加塞后来新增的文件。 */
+        const refsAtSend = [...this.records.values()]
+            .filter((r) => r.sessionId === sid && r.path !== undefined && r.path !== '')
+            .map((r) => r.ref)
+
+        const existingSig = this._sendSignal.get(sid)
+        if (existingSig !== undefined && existingSig !== signal) {
+            /* 新提交（重复回车/发送）→ 取消上一个等待中的自动发送：abort 其等待，使旧 intent settle 失败。 */
+            logger.info('serialize cancel previous send intent', { sessionId: sid, ref })
+            const ctl = this._sendControllers.get(sid)
+            if (ctl !== undefined) { try { ctl.abort() } catch { /* ignore */ } }
+            this._sendSignal.delete(sid)
+            this._sendControllers.delete(sid)
+            for (const r of this.records.values()) {
+                if (r.sessionId === sid) { r.awaitingSend = false; r._waitNotified = false }
+            }
+            this.changed()
+            return Promise.reject(new Error('已取消等待中的自动发送（文件解析期间再次按下回车/发送）'))
         }
-        if (activeSignal === undefined) {
+        if (existingSig === undefined) {
             this._sendSignal.set(sid, signal as AbortSignal)
+            this._sendControllers.set(sid, new AbortController())
             const self = this
             if (typeof signal?.addEventListener === 'function') {
                 signal.addEventListener('abort', () => {
-                    if (self._sendSignal.get(sid) === signal) self._sendSignal.delete(sid)
-                })
-            }
-            /* 提交成功（草稿清空）后释放发送锁。 */
-            const input = this.inputFor(sid)
-            if (input !== undefined && input.state && typeof input.state.subscribe === 'function') {
-                const off = input.state.subscribe(() => {
-                    if (self._sendSignal.get(sid) !== signal) { off(); return }
-                    let allGone = false
-                    try {
-                        const occs = input.state.getSnapshot()?.occurrences
-                        allGone = !(Array.isArray(occs) && occs.some((o: any) => o && o.source === SOURCE))
-                    } catch { /* ignore */ }
-                    if (allGone) {
-                        off()
-                        if (self._sendSignal.get(sid) === signal) self._sendSignal.delete(sid)
-                    }
+                    if (self._sendSignal.get(sid) !== signal) return
+                    const ctl = self._sendControllers.get(sid)
+                    if (ctl !== undefined) { try { ctl.abort() } catch { /* ignore */ } }
+                    self._sendSignal.delete(sid)
+                    self._sendControllers.delete(sid)
                 })
             }
         }
@@ -415,17 +422,34 @@ class OmnifileController {
             const draft = input?.state?.getSnapshot()?.draft
             if (typeof draft === 'string') question = draft.replace(/￼\s*/g, '').trim()
         } catch { /* ignore */ }
-        let json: any = null
+        /* 确保本文件解析已启动（后台/发送共用同一 _processPromise）；不 await——统一等待在下方，
+         * 使「取消（再次按下）」随时可中断，而不被某个尚未完成的 /process 卡住。 */
+        this.startProcess(ref, signal, question).catch(() => {})
+        const waitCtl = this._sendControllers.get(sid) ?? new AbortController()
         try {
-            json = await this.startProcess(ref, signal, question)
-        } catch { json = null }
+            await this.waitSessionParsed(sid, waitCtl, refsAtSend)
+        } catch (waitError) {
+            /* 取消（再次按下）或提交中止：清理意图并向上抛（官方 settleDetachedFailure 显示取消提示）。 */
+            this._sendSignal.delete(sid)
+            this._sendControllers.delete(sid)
+            for (const r of this.records.values()) {
+                if (r.sessionId === sid) { r.awaitingSend = false; r._waitNotified = false }
+            }
+            this.changed()
+            throw waitError
+        }
+        /* 全部完成后再读取本文件解析结果（startProcess 成功时写入 _result；失败则为 error 态）。 */
+        const fresh = this.records.get(ref)
+        const json = fresh === undefined ? null : (fresh._result ?? null)
         /* 文件在本周期内被移除：仅丢弃其标记，不取消发送。 */
         const occs = this.inputFor(sid)?.state?.getSnapshot()?.occurrences
         if (Array.isArray(occs) && !occs.some((o: any) => o && o.source === SOURCE && o.ref === ref)) {
             if (record.awaitingSend) { record.awaitingSend = false; this.changed() }
+            this.releaseSendIntent(sid, signal, waitCtl)
             return ''
         }
         if (record.awaitingSend) { record.awaitingSend = false; this.changed() }
+        this.releaseSendIntent(sid, signal, waitCtl)
         if (json !== null && json.ok === true) {
             const p = (typeof json.parsedPath === 'string' && json.parsedPath !== '') ? json.parsedPath : record.path
             if (json.kind === 'other') {
@@ -434,6 +458,56 @@ class OmnifileController {
             return markerText(p, { ok: MARKER_STATUS_OK, source: record.path }) + '\n'
         }
         return markerText(record.path, { ok: MARKER_STATUS_FAILED, note: record.error || '' }) + '\n'
+    }
+
+    /** 释放本次发送意图（仅当仍归本提交所有；多 chip 并行提交共享同一 intent，先到先清）。 */
+    private releaseSendIntent(sid: string, signal: AbortSignal | undefined, waitCtl: AbortController): void {
+        if (this._sendSignal.get(sid) === signal) this._sendSignal.delete(sid)
+        if (this._sendControllers.get(sid) === waitCtl) this._sendControllers.delete(sid)
+    }
+
+    /** 等待本会话在提交时刻存在的文件全部解析完成（done 或 error 均视为完成）。 */
+    private waitSessionParsed(sid: string, controller: AbortController, refsAtSend: string[]): Promise<void> {
+        return new Promise<void>((resolveNext, rejectNext) => {
+            let settled = false
+            const fail = (message: string) => {
+                if (settled) return
+                settled = true
+                rejectNext(new Error(message))
+            }
+            const finish = () => {
+                if (settled) return
+                settled = true
+                resolveNext()
+            }
+            const check = () => {
+                if (controller.signal.aborted) {
+                    fail('已取消等待中的自动发送（文件解析期间再次按下回车/发送）')
+                    return
+                }
+                const pending = refsAtSend.filter((ref) => {
+                    const rec = this.records.get(ref)
+                    return rec !== undefined && rec.sessionId === sid && rec.status !== 'done' && rec.status !== 'error'
+                })
+                if (pending.length === 0) { finish(); return }
+                for (const ref of pending) {
+                    const rec = this.records.get(ref)
+                    if (rec !== undefined && rec._processPromise === undefined) {
+                        this.startProcess(ref).catch(() => {})
+                    }
+                }
+            }
+            check()
+            if (settled) return
+            const off = this.subscribe(() => {
+                check()
+                if (settled) off()
+            })
+            controller.signal.addEventListener('abort', () => {
+                off()
+                fail('已取消等待中的自动发送（文件解析期间再次按下回车/发送）')
+            }, { once: true })
+        })
     }
 
     /** 移除 chip：删草稿 DETECT 区间 + 清除记录 + 取消解析。 */

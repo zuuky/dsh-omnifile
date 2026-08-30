@@ -1,15 +1,17 @@
-fix(识图): provider 解析被目录反查误导——官方 NO_ADAPTER / 直连无 baseURL
+fix(发送锁/PDF页数/dock): 未解析完锁定发送→完成自动发送→再按取消；PDF 页序修复
 
-实测用户环境错误：`no adapter registered for provider "amazon-bedrock"`（官方 NO_ADAPTER）
-+ `providers.amazon-bedrock 没有 baseURL`（直连兜底）。根因：
+问题 1（未解析完按 Enter/发送可触发，导致发送失败 notice 出现在气泡上方）：
+- serialize 重构为「提交意图」状态机：首次进入同会话所有附件统一等待解析完成（signal 共享
+  同一次提交），完成后自动返回 marker 由官方发送；
+- 等待期间再次回车/发送（新提交 signal）→ 取消上一意图（abort 等待→旧提交 settle 失败），
+  本次拒绝提示「已取消等待中的自动发送」——不再出现旧版「请勿重复点击」式错误 notice；
+- 统一等待在 startProcess 之前开始（不 await process），取消随时可中断，不被进行中的 /process 卡住；
+- 成功/取消/文件移除后释放 _sendSignal/_sendControllers（此前残留会污染后续提交被误判取消）。
+- dock 提示更新：正在解析文件 x/y（完成后自动发送；此间再次按回车/发送即取消发送）。
 
-resolveProviderName 用 listConfigurableProviders() 目录 find(settingsNs) 取首个 entry，
-再经 settingsPath[1] 反查 route；llm-pi-ai 命名空间目录里混入 pi-ai 内置 catalog 的
-amazon-bedrock 路由且排在 local-vision 前面 → provider 被解析成 amazon-bedrock →
-llm.stream 找不到 adapter、直连查 providers.amazon-bedrock 无配置 → 图片识别全失败。
+问题 2（2 页扫描 PDF 报 3 页）：PyMuPDF 渲染原以二进制流 + `PDFIMG:` 分隔——PNG 数据里撞上该
+字节序列会把一张图拆成两张，且页码用「产出序号」而非真实页号。改为文本协议：
+每页输出 `PDFIMG:<真实页0基>:<base64长度>` + 单行 base64，Node 端按行解析并取真实页号。
 
-修复：providerRef 格式即 <ns>/<provider>/<model>，第二段就是 provider 名（唯一权威），
-resolveProviderName 直接返回 parsed.provider，不再做目录/ctx 反查（amazon-bedrock 不再误导）。
-
-同步：vision.test.mjs 更新该函数断言（含 amazon-bedrock 混入目录的回归用例）。
+测试：file-intake「防重复」改为「再次按下=取消」语义；helpers bootClient sandbox 补 AbortController。
 验证：pnpm build + typecheck + 36 条 node:test 通过。

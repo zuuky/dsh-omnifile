@@ -52,8 +52,10 @@ export async function renderPdfPagesWithPymupdf(
     filePath: string,
     candidates?: string[],
 ): Promise<Array<{ data: Buffer; mediaType: string; page: number }>> {
+    /* 文本协议（避免二进制里出现分隔符把一张图拆成两张）：每页一行 `PDFIMG:<真实页码0基>:<base64长度>` + 一行 base64。
+     * page 取真实页号 i（fitz 0-based），不再用「已产出张数」当页码（曾导致 2 页 pdf 报 3 页）。 */
     const script = [
-        'import sys',
+        'import sys, base64',
         'try:',
         '    import pymupdf as fitz',
         'except Exception:',
@@ -65,10 +67,10 @@ export async function renderPdfPagesWithPymupdf(
         'doc = fitz.open(sys.argv[1])',
         'for i, page in enumerate(doc):',
         '    pix = page.get_pixmap(matrix=fitz.Matrix(2, 2))',
-        '    print("__PAGE__%d__" % i, file=sys.stderr)',
-        '    sys.stdout.buffer.write(b"PDFIMG:" + pix.tobytes("png"))',
-        '    sys.stdout.buffer.flush()',
-        'sys.stdout.buffer.flush()',
+        '    data = base64.b64encode(pix.tobytes("png")).decode("ascii")',
+        '    sys.stdout.write("PDFIMG:%d:%d\\n" % (i, len(data)))',
+        '    sys.stdout.write(data + "\\n")',
+        '    sys.stdout.flush()',
     ].join('\n')
 
     const bins = (candidates !== undefined && candidates.length > 0) ? candidates : resolvePythonCandidates({})
@@ -104,20 +106,22 @@ export async function renderPdfPagesWithPymupdf(
             logger.warn('pymupdf not installed under ' + bin + '（尝试下一个解释器）')
             continue
         }
-        const outputBuf = Buffer.concat(output)
-        const marker = 'PDFIMG:'
-        const markerBuf = Buffer.from(marker, 'latin1')
+        const text = Buffer.concat(output).toString('utf8')
         const pages: Array<{ data: Buffer; mediaType: string; page: number }> = []
-        let idx = 0
-        while (idx < outputBuf.length) {
-            const pos = outputBuf.indexOf(markerBuf, idx)
-            if (pos < 0) break
-            const start = pos + markerBuf.length
-            const next = outputBuf.indexOf(markerBuf, start)
-            const end = next < 0 ? outputBuf.length : next
-            const png = outputBuf.subarray(start, end)
-            if (png.length > 0) pages.push({ data: Buffer.from(png), mediaType: 'image/png', page: pages.length + 1 })
-            idx = end
+        const lines = text.split('\n')
+        for (let k = 0; k < lines.length; k++) {
+            const m = /^PDFIMG:(\d+):(\d+)$/.exec(lines[k].trim())
+            if (m === null) continue
+            const pageIdx = Number(m[1])
+            const expectedLen = Number(m[2])
+            const b64 = String(lines[k + 1] ?? '').trim()
+            if (b64.length !== expectedLen) {
+                logger.warn('pymupdf page frame length mismatch', { bin, page: pageIdx, expected: expectedLen, got: b64.length })
+                continue
+            }
+            const png = Buffer.from(b64, 'base64')
+            if (png.length > 0) pages.push({ data: png, mediaType: 'image/png', page: pageIdx })
+            k += 1
         }
         logger.info('pymupdf render OK: python=' + bin + ' pages=' + pages.length + ' file=' + basename(filePath))
         if (pages.length === 0) {

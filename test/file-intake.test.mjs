@@ -69,19 +69,21 @@ test('serialize：/process 失败返回失败 marker 并记录 error', async () 
     assert.equal(b.controller.records.get('rB').status, 'error', '记录进入 error')
 })
 
-/* ============ 3. 防重复发送 ============ */
-test('防重复：等待期内再次点发送被拒（请勿重复点击）', async () => {
+/* ============ 3. 等待期内再次点发送 = 取消 ============ */
+test('发送锁：等待期内再次点发送被视作取消（旧意图中断、本次拒绝提示）', async () => {
     const { b, gates } = bootWithProcess()
-    const rec = seedRecord(b, 'rC')
+    seedRecord(b, 'rC')
     const c1 = new AbortController()
-    const first = b.controller.serialize('rC', c1.signal)
+    const first = b.controller.serialize('rC', c1.signal).then(
+        () => 'resolved',
+        (e) => 'rejected:' + (e && e.message || String(e)),
+    )
     const c2 = new AbortController()
     let dupErr = null
     try { await b.controller.serialize('rC', c2.signal) } catch (e) { dupErr = e && e.message || String(e) }
-    assert.ok(dupErr && dupErr.includes('请勿重复点击'), '重复点击被拒：' + (dupErr || ''))
-    gates.forEach((g) => g())
-    const marker = await first
-    assert.ok(/^解析后保存路径：/.test(marker), '首周期正常完成')
+    assert.ok(dupErr && dupErr.includes('取消'), '重复按下提示取消：' + (dupErr || ''))
+    const firstOutcome = await first
+    assert.ok(firstOutcome.startsWith('rejected:'), '旧意图被取消（不再自动发送）：' + firstOutcome)
 })
 
 /* ============ 4. 移除（取消） ============ */
