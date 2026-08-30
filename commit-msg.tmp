@@ -1,0 +1,21 @@
+feat(排队发送+图片卡片): 解析中触发发送=排队（锁输入保留草稿+chip，完成自动发送）；图片缩略图+预览
+
+问题 1（对话混乱）：解析中用户点发送后，官方 detached 提交立即 commit-draft 清空输入框与
+chip，还能再次输入/发送。改为「排队」交互：
+- 解析中按 Enter 或点发送按钮 = enterWaitingSend：官方 blocks 锁输入（只读保留草稿+chip），
+  不允许再输入/再发送；dock 显示「正在解析文件 x/y…完成后自动发送；再按回车/发送或点右侧
+  按钮取消」+ 取消按钮；
+- 排队中再按 Enter/发送/取消按钮 = cancelWaitingSend（解锁，继续编辑）；
+- 全部解析完成 changed() → maybeAutoSend：解锁并调用 input.submit('enter') 触发官方提交
+  （chip 仍在草稿 → occurrences → codec.serialize 全部已完成秒回 marker）→ 消息携带 marker；
+- 发送按钮：解析中未排队可点（capture click 拦截转排队），排队中禁用；Enter（keydown capture）
+  排队/取消；输入框在未排队时保持可编辑。
+
+问题 3（图片卡片）：新增 host GET /api/omnifile/media（uploads 内图片字节，校验扩展名）；
+卡片 extractFiles 识别 image；ImageBlock 渲染缩略图（/media）+ 展开/收缩解析 md + 点击灯箱
+预览大图（Esc/点击关闭，可本地打开原文件）。
+
+问题 2（卡片位置/隐藏）已具备：卡片挂在用户消息气泡上方（anchor seq-0.5）、marker 视觉隐藏。
+
+测试：新增排队自动发送/取消/锁定、图片卡片接线；更新 dock 进度行与路由断言。
+验证：pnpm build + typecheck + 40 条 node:test 全过。

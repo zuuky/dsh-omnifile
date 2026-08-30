@@ -145,23 +145,23 @@ test('dock：处理中显示 chip + 解析进度；点发送显示「正在解�
     assert.equal(textOf(el(b.elements, 'omnifile-chip-name')), 'a.docx', 'chip 文件名')
     assert.equal(els(b.elements, 'omnifile-sendwait').length, 0, '未点发送 → 无进度行')
 
-    // 点发送 → awaitingSend → 显示「正在解析文件 x/y」
-    rec.awaitingSend = true
-    rec._waitNotified = true
+    // 排队（解析中点发送）→ 显示「正在解析文件 x/y …完成后自动发送」
+    b.controller._waitingSend.add('s1')
     rec.progressDetail = '识别内嵌图片 3/5'
     b.elements.length = 0
-    b.dock({ controller: b.controller, input: { occurrences: b.occurrences, phase: 'plain' }, openPath: () => {}, remove: () => {} })
+    b.dock({ controller: b.controller, input: { occurrences: b.occurrences, phase: 'plain' }, sessionId: 's1', openPath: () => {}, remove: () => {} })
     const sw = els(b.elements, 'omnifile-sendwait')
-    assert.equal(sw.length, 1, '发送中显示进度行')
+    assert.equal(sw.length, 1, '排队中显示进度行')
     assert.ok(/正在解析文件 0\/1/.test(textOf(sw[0])), '进度行计数：' + textOf(sw[0]))
     assert.ok(/解析完成后自动发送/.test(textOf(sw[0])), '含自动发送提示：' + textOf(sw[0]))
 
-    // 完成后进度行消失
+    // 完成后（状态变化触发 changed → maybeAutoSend 清除排队）进度行消失
     rec.status = 'done'
-    rec.awaitingSend = false
+    b.controller.changed()
     b.elements.length = 0
-    b.dock({ controller: b.controller, input: { occurrences: b.occurrences, phase: 'plain' }, openPath: () => {}, remove: () => {} })
+    b.dock({ controller: b.controller, input: { occurrences: b.occurrences, phase: 'plain' }, sessionId: 's1', openPath: () => {}, remove: () => {} })
     assert.equal(els(b.elements, 'omnifile-sendwait').length, 0, '完成后进度行消失')
+    assert.equal(b.controller._waitingSend.has('s1'), false, '完成后排队自动清除')
 })
 
 /* ============ 6. dock：处理中 × 可用 ============ */

@@ -242,6 +242,33 @@ export function registerRoutes(ctx: any, getConfig: () => Record<string, any>): 
         },
     }), 'dsh-omnifile.parsed')
 
+    /* ── 图片原始字节（卡片缩略图/预览）：仅允许 uploads 内的图片扩展名 ── */
+    ctx.effect(() => webServer.register({
+        kind: 'exact',
+        path: '/api/omnifile/media',
+        handler: async (req: any, res: any) => {
+            try {
+                const url = new URL(req.url, 'http://localhost')
+                const sessionId = url.searchParams.get('sessionId') ?? ''
+                const cwd = await sessionCwd(ctx, sessionId)
+                const rawPath = url.searchParams.get('path') ?? ''
+                const target = assertWorkspacePath(cwd, rawPath)
+                if (fileKind(target) !== 'image') {
+                    return writeJson(res, 400, { ok: false, error: '仅支持图片文件' })
+                }
+                const data = await fs.readFile(target)
+                res.writeHead(200, {
+                    'content-type': mimeFor(target),
+                    'content-length': data.length,
+                    'cache-control': 'no-store',
+                })
+                res.end(data)
+            } catch (error) {
+                writeJson(res, 404, { ok: false, error: messageOf(error) })
+            }
+        },
+    }), 'dsh-omnifile.media')
+
     /* ── 本地打开源文件 ── */
     ctx.effect(() => webServer.register({
         kind: 'exact',

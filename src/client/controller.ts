@@ -75,6 +75,11 @@ class OmnifileController {
     _parsedCache = new Map<string, Promise<string>>()
     _sendSignal = new Map<string, AbortSignal>()
     _sendControllers = new Map<string, AbortController>()
+    /** 排队中的会话（解析中触发发送 → 锁输入 → 解析完自动发送）。 */
+    _waitingSend = new Set<string>()
+    /** 官方 composer 输入锁（conversation.blocks）：仅排队中锁定。 */
+    blocks: any = undefined
+    _lockedSessions = new Set<string>()
     _processRunning = 0
     _processWaiters: Array<() => void> = []
     limits = Object.assign({}, DEFAULT_LIMITS)
@@ -91,6 +96,91 @@ class OmnifileController {
             if (r.sessionId === sessionId && r.status !== 'done' && r.status !== 'error') return true
         }
         return false
+    }
+
+    /** 排队中的会话是否仍有未解析文件。 */
+    pendingRefs(sessionId: string): Array<{ ref: string; name: string }> {
+        const out: Array<{ ref: string; name: string }> = []
+        if (typeof sessionId !== 'string' || sessionId === '') return out
+        for (const r of this.records.values()) {
+            if (r.sessionId === sessionId && r.status !== 'done' && r.status !== 'error') out.push({ ref: r.ref, name: r.name })
+        }
+        return out
+    }
+
+    /** 延迟解析官方 composer.blocks（服务可能晚于 controller 构造可用）。 */
+    private resolveBlocks(): void {
+        if (this.blocks === undefined) {
+            try {
+                this.blocks = this.ctx && typeof this.ctx.get === 'function' ? this.ctx.get('conversation')?.blocks : undefined
+            } catch { this.blocks = undefined }
+        }
+    }
+
+    /** 官方 blocks 只在「排队中且仍有未解析文件」时锁定输入（只读保留草稿+chip）；否则解锁。 */
+    refreshSendLocks(): void {
+        this.resolveBlocks()
+        const blocks = this.blocks
+        if (blocks === undefined || typeof blocks.set !== 'function') return
+        for (const sid of this.recordsSessionIds()) {
+            const shouldLock = this._waitingSend.has(sid) && this.hasPendingFiles(sid)
+            if (shouldLock) {
+                blocks.set(sid, { reason: '文件解析中：完成后自动发送；再按回车/发送取消' })
+                this._lockedSessions.add(sid)
+            } else if (this._lockedSessions.delete(sid)) {
+                try { blocks.set(sid, undefined) } catch { /* ignore */ }
+            }
+        }
+    }
+
+    recordsSessionIds(): Set<string> {
+        const sids = new Set<string>()
+        for (const r of this.records.values()) { if (typeof r.sessionId === 'string' && r.sessionId !== '') sids.add(r.sessionId) }
+        return sids
+    }
+
+    /** 解析中触发发送 → 排队：锁输入（草稿+chip 保留只读），解析完自动发送。 */
+    enterWaitingSend(sessionId: string): void {
+        if (typeof sessionId !== 'string' || sessionId === '') return
+        if (this._waitingSend.has(sessionId)) return
+        if (!this.hasPendingFiles(sessionId)) return
+        this._waitingSend.add(sessionId)
+        this.report('info', 'queue-enter', { sessionId })
+        this.refreshSendLocks()
+        this.changed()
+        this.maybeAutoSend(sessionId)
+    }
+
+    /** 排队中再按回车/发送（或点 dock 取消）→ 取消排队：解锁，草稿保留可继续编辑。 */
+    cancelWaitingSend(sessionId: string): void {
+        if (typeof sessionId !== 'string' || sessionId === '') return
+        if (!this._waitingSend.delete(sessionId)) return
+        this.report('info', 'queue-cancel', { sessionId })
+        this.refreshSendLocks()
+        this.changed()
+    }
+
+    /** 解析全部完成且已排队 → 解锁并触发官方提交（chip 仍在草稿 → occurrences → serialize 秒回 marker）。 */
+    maybeAutoSend(sessionId: string): void {
+        if (typeof sessionId !== 'string' || sessionId === '') return
+        if (!this._waitingSend.has(sessionId)) return
+        if (this.hasPendingFiles(sessionId)) return
+        this._waitingSend.delete(sessionId)
+        this.report('info', 'queue-auto-send', { sessionId })
+        this.refreshSendLocks()
+        this.changed()
+        try {
+            const input = this.inputFor(sessionId)
+            if (input !== undefined && typeof input.submit === 'function') {
+                input.submit('enter')
+                return
+            }
+            if (input !== undefined && typeof input.notify === 'function') {
+                input.notify('error', '无法自动发送：输入组件缺少提交接口')
+            }
+        } catch (error) {
+            this.report('warn', 'queue-auto-send-fail', { sessionId, error: messageOf(error).slice(0, 160) })
+        }
     }
 
     loadLimits(): void {
@@ -140,6 +230,10 @@ class OmnifileController {
 
     changed(): void {
         this.revision += 1
+        for (const sid of this._waitingSend) {
+            try { this.maybeAutoSend(String(sid)) } catch { /* ignore */ }
+        }
+        this.refreshSendLocks()
         for (const fn of this.listeners) {
             try { fn() } catch { /* ignore */ }
         }

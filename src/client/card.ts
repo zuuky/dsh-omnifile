@@ -37,6 +37,7 @@ interface ParsedFile {
     kind?: string
     path?: string
     sourcePath?: string
+    image?: boolean
 }
 
 /** 从消息正文提取展示用文件清单（marker 条目）。 */
@@ -55,7 +56,13 @@ function extractFiles(content: any): ParsedFile[] {
         const sourcePath = sourcePathOf(statusTail)
         const name = parsed ? basenameOf(path).replace(/\.md$/i, '') : basenameOf(path)
         seen[path] = true
-        files.push({ name: name || '文件', kind: parsed ? KIND_DOC : KIND_OTHER, path, sourcePath })
+        files.push({
+            name: name || '文件',
+            kind: parsed ? KIND_DOC : KIND_OTHER,
+            path,
+            sourcePath,
+            image: /\.(png|jpe?g|gif|webp|bmp|svg|avif|tiff?)$/i.test(String(sourcePath || path)),
+        })
     }
     return files
 }
@@ -179,15 +186,145 @@ function ParseBlock(props: any): any {
     )
 }
 
-/** 聊天卡片分组：一条消息的所有文件，逐行展示。 */
+/** 图片文件卡片：缩略图 + 展开/收缩解析 md；点缩略图 → 灯箱预览大图。 */
+function ImageBlock(props: any): any {
+    const file = props.file
+    const sourcePath = file.sourcePath || file.path
+    const [expanded, setExpanded] = React.useState(false)
+    const [body, setBody] = React.useState<string | null>(null)
+    const [error, setError] = React.useState<string | null>(null)
+    const mediaUrl = (typeof props.sessionId === 'string' && props.sessionId !== '' && sourcePath)
+        ? '/api/omnifile/media?sessionId=' + encodeURIComponent(props.sessionId) + '&path=' + encodeURIComponent(sourcePath)
+        : null
+    const toggle = (ev: any) => {
+        ev.stopPropagation()
+        if (expanded) { setExpanded(false); return }
+        setExpanded(true)
+        if (body !== null || error !== null) return
+        if (typeof props.loadParsed !== 'function') { setError('加载解析内容不可用'); return }
+        props.loadParsed(props.sessionId, file)
+            .then((text: string) => setBody(text))
+            .catch((e: any) => setError(messageOf(e)))
+    }
+    const onKeyDownRow = (e: any) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(e) }
+    }
+    const bodyView = expanded
+        ? body !== null
+            ? React.createElement('div', { className: 'omnifile-parse-body' },
+                React.createElement('pre', { className: 'omnifile-parse-pre' }, body))
+            : error !== null
+                ? React.createElement('div', { className: 'omnifile-parse-hint omnifile-parse-error' }, '加载解析内容失败：' + error)
+                : React.createElement('div', { className: 'omnifile-parse-hint' }, '正在加载...')
+        : null
+    const thumb = mediaUrl !== null
+        ? React.createElement('img', {
+            className: 'omnifile-thumb',
+            src: mediaUrl,
+            alt: file.name,
+            loading: 'lazy',
+        })
+        : React.createElement('span', { className: 'omnifile-thumb-fallback', 'aria-hidden': 'true' }, '🖼️')
+    return React.createElement('div', { className: 'omnifile-parse-block' },
+        React.createElement('div', { className: 'omnifile-parse-row omnifile-parse-row-image' },
+            React.createElement('button', {
+                type: 'button',
+                className: 'omnifile-thumb-btn',
+                'aria-label': '预览图片：' + file.name,
+                title: '点击预览图片',
+                onClick: (ev: any) => {
+                    ev.stopPropagation()
+                    props.onPreview({ file, url: mediaUrl })
+                },
+            }, thumb),
+            React.createElement('div', { className: 'omnifile-parse-meta' },
+                React.createElement('div', {
+                    className: 'omnifile-parse-row',
+                    role: 'button',
+                    tabIndex: 0,
+                    'aria-expanded': expanded,
+                    'aria-label': (expanded ? LBL_COLLAPSE : LBL_EXPAND) + '：' + file.name,
+                    title: expanded ? LBL_COLLAPSE : LBL_EXPAND,
+                    onClick: toggle,
+                    onKeyDown: onKeyDownRow,
+                },
+                    React.createElement('span', { className: 'omnifile-parse-icon' }, iconFor(file.kind, file.name)),
+                    React.createElement('span', { className: 'omnifile-parse-title' }, file.name),
+                    React.createElement('span', { className: 'omnifile-parse-caret', 'aria-hidden': 'true' }, expanded ? '▾' : '▸'),
+                ),
+                React.createElement('button', {
+                    type: 'button',
+                    className: 'omnifile-parse-open',
+                    'aria-label': LBL_OPEN_SOURCE + '：' + file.name,
+                    title: (sourcePath || '') + '（' + LBL_OPEN_SOURCE + '）',
+                    onClick: (ev: any) => {
+                        ev.stopPropagation()
+                        if (typeof props.openPath === 'function') props.openPath(sourcePath)
+                    },
+                }, '📂'),
+            ),
+        ),
+        bodyView,
+    )
+}
+
+/** 灯箱：全屏遮罩预览大图，点击任意处或按 Esc 关闭。 */
+function ImagePreviewOverlay(props: any): any {
+    const target = props.target
+    if (target === null) return null
+    const close = () => props.onClose()
+    React.useEffect(() => {
+        const onKey = (e: any) => { if (e.key === 'Escape') close() }
+        document.addEventListener('keydown', onKey, true)
+        return () => document.removeEventListener('keydown', onKey, true)
+    }, [target])
+    return React.createElement('div', { className: 'omnifile-lightbox', role: 'dialog', 'aria-modal': 'true', onClick: close },
+        React.createElement('div', { className: 'omnifile-lightbox-inner', onClick: (ev: any) => ev.stopPropagation() },
+            React.createElement('div', { className: 'omnifile-lightbox-head' },
+                React.createElement('span', { className: 'omnifile-lightbox-name' }, target.file.name),
+                React.createElement('button', {
+                    type: 'button',
+                    className: 'omnifile-lightbox-close',
+                    'aria-label': '关闭预览',
+                    onClick: close,
+                }, '✕'),
+            ),
+            target.url !== null
+                ? React.createElement('img', { className: 'omnifile-lightbox-img', src: target.url, alt: target.file.name })
+                : React.createElement('div', { className: 'omnifile-lightbox-empty' }, '图片不可用'),
+            React.createElement('div', { className: 'omnifile-lightbox-open' },
+                React.createElement('button', {
+                    type: 'button',
+                    className: 'omnifile-lightbox-openbtn',
+                    onClick: () => {
+                        if (typeof target.openPath === 'function') target.openPath()
+                    },
+                }, '用本地默认程序打开'),
+            ),
+        ),
+    )
+}
+
+/** 聊天卡片分组：一条消息的所有文件，逐行展示。图片显示缩略图并可预览。 */
 export function OmnifileFilesCard(props: any): any {
     const node = props.node
     const files = ((node && node.data && node.data.files) || []).filter((f: any) =>
         f && f.path !== undefined && f.path !== null && f.path !== '')
+    const [preview, setPreview] = React.useState<any>(null)
     if (files.length === 0) return null
     return React.createElement('div', { className: 'omnifile-chat-group' },
         files.map((file: any) => {
             const key = 'p:' + file.path
+            if (file.image) {
+                return React.createElement(ImageBlock, {
+                    key,
+                    file,
+                    sessionId: props.sessionId,
+                    openPath: props.openPath,
+                    loadParsed: props.loadParsed,
+                    onPreview: (t: any) => setPreview({ ...t, openPath: () => props.openPath && props.openPath(file.sourcePath || file.path) }),
+                })
+            }
             if (file.kind === KIND_DOC || file.kind === KIND_TEXT) {
                 return React.createElement(ParseBlock, {
                     key,
@@ -211,6 +348,7 @@ export function OmnifileFilesCard(props: any): any {
                 ),
             )
         }),
+        React.createElement(ImagePreviewOverlay, { target: preview, onClose: () => setPreview(null) }),
     )
 }
 

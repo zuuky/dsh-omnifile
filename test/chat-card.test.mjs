@@ -100,14 +100,33 @@ test('卡片渲染：doc 文件生成 ParseBlock，正确接线 file/openPath/lo
     assert.equal(typeof block.props.loadParsed, 'function')
 })
 
-test('卡片渲染：非 doc/text 文件渲染为打开按钮', () => {
+test('卡片渲染：图片文件渲染为缩略图块（可预览/展开）', () => {
     const b = bootClient()
     b.elements.length = 0
     b.renderComp(b.chat, {
-        node: { data: { files: [{ path: 'C:/w/uploads/图片.png', name: '图片.png', kind: 'image', sourcePath: 'C:/w/图片.png' }] } },
+        node: { data: { files: [{ path: 'C:/w/uploads/图片.png.md', name: '图片.png', kind: 'doc', image: true, sourcePath: 'C:/w/图片.png' }] } },
         sessionId: 's1',
         openPath: () => {},
         loadParsed: () => Promise.resolve(''),
     })
-    assert.equal(els(b.elements, 'omnifile-chat-card').length, 1, '图片文件渲染为打开按钮')
+    // stub 不递归渲染子组件：断言 ImageBlock 级联元素及其 props 接线
+    const block = b.elements.find((e) => e && e.props && e.props.file && e.props.file.image === true)
+    assert.ok(block, '图片文件生成 ImageBlock 元素')
+    assert.equal(block.props.file.sourcePath, 'C:/w/图片.png')
+    assert.equal(block.props.sessionId, 's1')
+    assert.equal(typeof block.props.onPreview, 'function')
+    assert.equal(typeof block.props.openPath, 'function')
+    assert.equal(typeof block.props.loadParsed, 'function')
+})
+
+test('卡片渲染：非 doc/text 且非图片文件渲染为打开按钮', () => {
+    const b = bootClient()
+    b.elements.length = 0
+    b.renderComp(b.chat, {
+        node: { data: { files: [{ path: 'C:/w/uploads/文件.bin', name: '文件.bin', kind: 'other' }] } },
+        sessionId: 's1',
+        openPath: () => {},
+        loadParsed: () => Promise.resolve(''),
+    })
+    assert.equal(els(b.elements, 'omnifile-chat-card').length, 1, '其他文件渲染为打开按钮')
 })

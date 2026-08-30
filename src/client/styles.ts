@@ -69,6 +69,22 @@ export const css = [
     '.omnifile-cfg-saved{font-size:12px;color:var(--dsw-alias-state-success-primary,#16a34a);display:inline-flex;align-items:center;gap:4px;}',
     '.omnifile-cfg-empty{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border:1px dashed var(--dsw-alias-border-l2,rgba(0,0,0,.16));border-radius:10px;background:var(--dsw-alias-bg-base,rgba(255,255,255,.4));}',
     '.omnifile-cfg-empty p{margin:0;font-size:12px;line-height:1.7;color:var(--dsw-alias-label-tertiary,#888);}',
+    /* 图片缩略图 + 灯箱预览 */
+    '.omnifile-parse-row-image{display:flex;align-items:center;gap:10px;}',
+    '.omnifile-thumb-btn{flex:none;padding:0;border:none;background:transparent;cursor:zoom-in;border-radius:8px;overflow:hidden;line-height:0;}',
+    '.omnifile-thumb{display:block;width:88px;height:88px;object-fit:cover;border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.14));border-radius:8px;background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.05));}',
+    '.omnifile-thumb-fallback{display:flex;align-items:center;justify-content:center;width:88px;height:88px;border:1px dashed var(--dsw-alias-border-l2,rgba(0,0,0,.16));border-radius:8px;font-size:22px;}',
+    '.omnifile-parse-meta{display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0;flex:auto;}',
+    '.omnifile-lightbox{position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.62);padding:24px;}',
+    '.omnifile-lightbox-inner{display:flex;flex-direction:column;gap:10px;max-width:min(90vw,1200px);max-height:90vh;background:var(--dsw-alias-bg-base,#fff);border-radius:14px;padding:14px;box-shadow:0 18px 60px rgba(0,0,0,.4);}',
+    '.omnifile-lightbox-head{display:flex;align-items:center;gap:12px;}',
+    '.omnifile-lightbox-name{flex:auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:500;color:var(--dsw-alias-label-primary,#222);}',
+    '.omnifile-lightbox-close{flex:none;padding:2px 10px;border:none;border-radius:6px;background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.06));color:var(--dsw-alias-label-primary,#222);font-size:14px;cursor:pointer;}',
+    '.omnifile-lightbox-img{max-width:100%;max-height:min(74vh,900px);object-fit:contain;border-radius:8px;}',
+    '.omnifile-lightbox-empty{display:flex;align-items:center;justify-content:center;min-height:200px;color:var(--dsw-alias-label-tertiary,#888);font-size:13px;}',
+    '.omnifile-lightbox-open{display:flex;justify-content:flex-end;}',
+    '.omnifile-lightbox-openbtn{padding:6px 12px;border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.16));border-radius:8px;background:transparent;color:var(--dsw-alias-label-primary,#222);font-size:12px;cursor:pointer;}',
+    '.omnifile-lightbox-openbtn:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.06));}',
 ].join('')
 
 /** 安装样式（独立 <style> 标签，幂等）。 */

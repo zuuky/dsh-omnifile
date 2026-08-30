@@ -16,38 +16,39 @@ function OmnifileDock(props: any): any {
     const controller = props.controller as OmnifileController
     useStore(controller)
     const occurrences = ((props.input && props.input.occurrences) || []).filter((o: any) => o && o.source === SOURCE)
-    const sendIntentActive = props.sessionId !== undefined && controller._sendSignal.has(props.sessionId)
+    const sessionId = props.sessionId
+    const queued = typeof sessionId === 'string' && controller._waitingSend.has(sessionId)
+    const sendingIntent = typeof sessionId === 'string' && controller._sendSignal.has(sessionId)
     /* 提交后（官方 commit-draft 清空草稿/chip）输入区没有了 chip，但发送意图仍在：dock 必须继续
      * 常驻显示「正在解析…自动发送 + 取消」，否则用户会误以为发送被重置。 */
-    if (occurrences.length === 0 && !sendIntentActive) return null
-    const sending = Array.from(controller.records.values()).filter((r) => r.awaitingSend || r._waitNotified)
-    const waiting = sending.filter((r) => r.status !== 'done' && r.status !== 'error')
-    const doneCount = sending.length - waiting.length
-    const sendWaitRow = (waiting.length > 0 || (sendIntentActive && sending.length > 0))
+    if (occurrences.length === 0 && !sendingIntent && !queued) return null
+    const pendingRefs = typeof sessionId === 'string' ? controller.pendingRefs(sessionId) : []
+    const sessionRecords = typeof sessionId === 'string'
+        ? Array.from(controller.records.values()).filter((r) => r.sessionId === sessionId)
+        : []
+    const batchTotal = sessionRecords.length
+    const batchDone = sessionRecords.filter((r) => r.status === 'done' || r.status === 'error').length
+    const sendWaitRow = (queued && batchTotal > 0)
         ? React.createElement('div', { className: 'omnifile-sendwait' },
             React.createElement('span', { className: 'omnifile-sendwait-icon', 'aria-hidden': 'true' }, '⏳'),
             React.createElement('span', { className: 'omnifile-sendwait-text' },
-                waiting.length > 0
-                    ? '正在解析文件 ' + doneCount + '/' + sending.length + '（解析完成后自动发送；点右侧按钮取消）'
-                    : '即将自动发送...'),
-            sendIntentActive
-                ? React.createElement('button', {
-                    type: 'button',
-                    className: 'omnifile-sendwait-cancel',
-                    'aria-label': '取消等待中的自动发送',
-                    title: '取消等待中的自动发送',
-                    onClick: (ev: any) => {
-                        ev.stopPropagation()
-                        controller.cancelSendIntent(props.sessionId)
-                    },
-                }, '取消发送')
-                : null,
+                '正在解析文件 ' + batchDone + '/' + batchTotal + '（解析完成后自动发送；再按回车/发送或点右侧按钮取消）'),
+            React.createElement('button', {
+                type: 'button',
+                className: 'omnifile-sendwait-cancel',
+                'aria-label': '取消等待中的自动发送',
+                title: '取消等待中的自动发送',
+                onClick: (ev: any) => {
+                    ev.stopPropagation()
+                    controller.cancelWaitingSend(sessionId)
+                },
+            }, '取消发送'),
         )
         : null
-    const parsingNow = Array.from(controller.records.values()).filter((r) => r.sessionId === props.sessionId && r.status !== 'done' && r.status !== 'error').length
-    const lockHintRow = parsingNow > 0 && !sendIntentActive
+    const parsingNow = pendingRefs.length
+    const lockHintRow = (parsingNow > 0 && !queued)
         ? React.createElement('div', { className: 'omnifile-lockhint', role: 'status' },
-            '🔒 文件解析中，发送已锁定：全部解析完成后自动解锁（输入框仍可编辑；可点文件 × 移除以提前解锁）')
+            '🔒 文件解析中：按回车/发送将排队，解析完成后自动发送（排队后输入框锁定、草稿保留；可点文件 × 移除以提前解锁）')
         : null
     const locked = !!(props.input && props.input.phase !== 'plain')
     return React.createElement('div', { className: 'omnifile-dock', role: 'status', 'aria-label': '已附加文件' },
@@ -186,14 +187,15 @@ function installPasteAndDrag(ctx: any, controller: OmnifileController): void {
     }, 'dsh-omnifile: paste & drop capture')
 }
 
-/** 方案 B''：只锁发送（输入框保持可编辑）。解析未完成时：
- *  1) Enter 在 composer textarea 上被拦截（capture 阶段 preventDefault，官方 keymap 不再提交）；
- *  2) composer 发送按钮被禁用（MutationObserver 轮询，aria/title/text 含「发送/Send」）。 */
+/** 方案 C（排队）：解析未完成时触发发送 = 排队（锁输入、保留草稿+chip，解析完自动发送）：
+ *  1) Enter 在 composer textarea 上被拦截（capture preventDefault）→ 未排队则 enterWaitingSend，
+ *     已排队则 cancelWaitingSend；
+ *  2) 发送按钮：未排队且解析中 → 可用（点击 = 排队，capture click 拦截官方提交）；排队中 → 禁用。 */
 function installSendLock(ctx: any, controller: OmnifileController): () => void {
     if (typeof document === 'undefined') return () => {}
     let disposed = false
 
-    /* 1) Enter 拦截 */
+    /* 1) Enter 拦截：解析中按 Enter = 排队/取消 */
     const onKeyDown = (e: any) => {
         if (disposed) return
         if (e.key !== 'Enter' || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return
@@ -206,15 +208,20 @@ function installSendLock(ctx: any, controller: OmnifileController): () => void {
         e.preventDefault()
         e.stopPropagation()
         if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation()
+        try {
+            if (controller._waitingSend.has(sessionId)) controller.cancelWaitingSend(sessionId)
+            else controller.enterWaitingSend(sessionId)
+        } catch { /* ignore */ }
     }
 
-    /* 2) 发送按钮禁用 */
+    /* 2) 发送按钮：排队中禁用；解析中未排队可点（capture click 转排队，拦官方提交） */
     const SEND_HINT = /发送|send/i
-    const applyButtonDisabled = () => {
+    const applySendButtons = () => {
         if (disposed || typeof document === 'undefined') return
         let sessionId: string | undefined
         try { sessionId = controller.currentSessionId() } catch { /* ignore */ }
-        const locked = sessionId !== undefined && controller.hasPendingFiles(sessionId)
+        const pending = sessionId !== undefined && controller.hasPendingFiles(sessionId)
+        const queued = sessionId !== undefined && controller._waitingSend.has(sessionId)
         const cards = Array.from(document.querySelectorAll('[data-composer-card]'))
         for (const card of cards) {
             const buttons = Array.from(card.querySelectorAll('button'))
@@ -222,35 +229,49 @@ function installSendLock(ctx: any, controller: OmnifileController): () => void {
                 const aria = String((btn as any).getAttribute?.('aria-label') || '')
                 const title = String((btn as any).getAttribute?.('title') || '')
                 const textContent = String((btn as any).textContent || '')
-                if (SEND_HINT.test(aria + ' ' + title + ' ' + textContent)) {
-                    if (locked && !(btn as any).disabled) {
-                        (btn as any).disabled = true
-                        ;(btn as any).setAttribute('data-omnifile-send-locked', '1')
-                    } else if (!locked && (btn as any).getAttribute?.('data-omnifile-send-locked')) {
-                        ;(btn as any).disabled = false
-                        ;(btn as any).removeAttribute('data-omnifile-send-locked')
-                    }
+                if (!SEND_HINT.test(aria + ' ' + title + ' ' + textContent)) continue
+                /* capture click：解析中点击发送 = 排队（拦截官方提交），排队中再点 = 取消 */
+                if (!(btn as any).__omnifileSendLocked) {
+                    ;(btn as any).__omnifileSendLocked = true
+                    btn.addEventListener('click', (ev: any) => {
+                        if (disposed) return
+                        const sid = controller.currentSessionId()
+                        if (sid === undefined || !controller.hasPendingFiles(sid)) return
+                        ev.preventDefault()
+                        ev.stopPropagation()
+                        if (controller._waitingSend.has(sid)) controller.cancelWaitingSend(sid)
+                        else controller.enterWaitingSend(sid)
+                    }, true)
+                }
+                if (queued && !(btn as any).disabled) {
+                    ;(btn as any).disabled = true
+                    ;(btn as any).setAttribute('data-omnifile-send-locked', '1')
+                } else if (!queued && (btn as any).getAttribute?.('data-omnifile-send-locked')) {
+                    ;(btn as any).disabled = false
+                    ;(btn as any).removeAttribute('data-omnifile-send-locked')
                 }
             }
         }
+        /* 排队中且锁定期，甚至可把提示写到按钮旁？——交由 dock 提示。 */
+        void pending
     }
     const observer = typeof MutationObserver === 'function'
-        ? new MutationObserver(() => { applyButtonDisabled() })
+        ? new MutationObserver(() => { applySendButtons() })
         : undefined
 
     document.addEventListener('keydown', onKeyDown, true)
     if (observer !== undefined) {
         observer.observe(document.documentElement, { childList: true, subtree: true })
     }
-    applyButtonDisabled()
-    const tick = setInterval(applyButtonDisabled, 800)
+    applySendButtons()
+    const tick = setInterval(applySendButtons, 800)
 
     return () => {
         disposed = true
         document.removeEventListener('keydown', onKeyDown, true)
         if (observer !== undefined) observer.disconnect()
         clearInterval(tick)
-        applyButtonDisabled()
+        applySendButtons()
     }
 }
 
