@@ -16,6 +16,7 @@ export const HOST_EXTERNAL = [
     'node:url',
     '@deepseek-ai/schemastery',
     '@deepseek-ai/dsh-llm',
+    '@deepseek-ai/dsh-tools',
     '@deepseek-ai/cordis',
     '@firecrawl/anydoc',
 ]

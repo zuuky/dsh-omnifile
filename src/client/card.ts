@@ -142,8 +142,19 @@ export function omnifileChatDefinition(report?: (tag: string, detail?: Record<st
         buildViewNode: (context: any) => {
             try {
                 if (context.state === undefined || context.state === null) return null
-                rep('card-build', { seq: context.state.seq, files: (context.state.files || []).length })
-                return chatNode(context, context.state.seq + FILES_ANCHOR_OFFSET, context.state)
+                /* 锚点必须落在「turn 起始（processStartSeq=turn.start.seq）」之前，否则渲染层会把
+                 * 非官方 kind 的节点当成 turn-process 成员，折叠进「第 x 次工具调用」展开区，
+                 * 而不是显示在用户消息气泡上方。 */
+                let anchorBase = context.state.seq
+                const location = (context.start && context.start.location)
+                    || (context.matches && context.matches[0] && context.matches[0].location)
+                if (location && (location.kind === 'turn' || location.kind === 'step')
+                    && location.turn && typeof location.turn.start?.seq === 'number') {
+                    anchorBase = Math.min(anchorBase, location.turn.start.seq)
+                }
+                const anchorSeq = anchorBase - 0.5
+                rep('card-build', { seq: context.state.seq, anchorSeq, turnStart: anchorBase, files: (context.state.files || []).length })
+                return chatNode(context, anchorSeq, context.state)
             } catch (error) {
                 rep('card-build-error', { error: String((error as any)?.message || error).slice(0, 160) })
                 return null

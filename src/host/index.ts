@@ -8,12 +8,13 @@ import {NAMESPACE} from '../core/index.js'
 import {Config, syncRunLimits} from '../core/host/config.js'
 import {bindHostLogger, getLogLevel, LOG_PREFIX, logger, syncLogLevel, unbindHostLogger} from '../core/host/logger.js'
 import {registerRoutes} from '../core/host/routes.js'
+import {registerOmnifileTool} from '../core/host/tools.js'
 
 export const name = 'dsh-omnifile'
 /* sessions 必须注入：/save、/process、/parsed、/open 的 handler 经 sessionCwd 访问
  * ctx.sessions.get(sessionId).header.cwd（cordis 属性访问必须显式 inject，否则抛
  * `cannot get property "sessions" without inject` → 保存/解析全部失败）。 */
-export const inject = ['webServer', 'settings', 'credentials', 'llm', 'sessions']
+export const inject = ['webServer', 'settings', 'credentials', 'llm', 'sessions', 'tools']
 export { Config }
 
 function loadConfig(ctx: any): Record<string, any> {
@@ -42,6 +43,7 @@ export function apply(ctx: any, config: Record<string, any> = {}): () => void {
     logger.info('host loaded: namespace=' + NAMESPACE + ' logLevel=' + (getLogLevel() || 'warn'))
 
     registerRoutes(ctx, getConfig)
+    registerOmnifileTool(ctx, getConfig)
     logger.debug('host apply complete')
 
     return () => {

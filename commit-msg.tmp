@@ -1,0 +1,21 @@
+fix(五项): 依赖版本对齐 0.1.2-alpha.1；卡片锚点修复（气泡上方）；图片改「模型按需解析」+ dshomnifile 工具
+
+1) 依赖版本：peer/devDependencies 的 @deepseek-ai/dsh-llm / dsh-client-ui-{renderer,
+   conversation,settings} / dsh-client-connection 从 ^0.1.1-rc.2 更新为 ^0.1.2-alpha.1
+   （对齐实际运行环境 0.1.2-alpha.1）；新增 peer @deepseek-ai/dsh-tools ^0.1.2-alpha.1。
+
+2) 卡片位置（问题 5 核心）：用户消息气泡下方/「第 x 次工具调用」展开内显示的根因——渲染层
+   ChatNodeSeat 判定 processMember 用 `anchorSeq ∈ [processStartSeq, answerAnchorSeq)`，
+   而 processStartSeq = turn.start.seq（turn/start 事件 seq，早于 user/message.seq）。
+   原节点 anchor = user/message.seq - 0.5 恰好落入该区间 → 被折叠进 turn-process。
+   修复：buildViewNode 取 location.turn.start.seq 作为 anchor 基准（-0.5），锚到 turn 起始之前，
+   卡片将显示在用户消息气泡上方。
+
+3/4) 图片改为「不提前解析」：addFiles 中图片 save 后即 status=done（不再 /process、不再生成
+   md/卡片、不占发送等待）；serialize 对图片直接返回「图片源文件：<path>」引用文本。
+   新增 host 工具 dshomnifile：参数 path(必) + question(选) → 校验 uploads 内图片 →
+   调已配置多模态模型（describeImageCached）解析并返回文本；description 明确指引：
+   基座支持图片输入时用内置 read_image，否则用 dshomnifile。
+
+测试：host-boot 改为断言「仅注册 dshomnifile 工具」（含 execute/description）。
+验证：pnpm build + typecheck + 40 条 node:test 全过。

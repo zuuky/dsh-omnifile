@@ -381,8 +381,15 @@ class OmnifileController {
         if (failures.length > 0) {
             try { input.notify('error', failures.join('；')) } catch { /* ignore */ }
         }
-        /* 全部芯片上屏后再统一触发后台解析（客户端并发闸控制同时进行的 /process 数）。 */
+        /* 全部芯片上屏后再统一触发后台解析（客户端并发闸控制同时进行的 /process 数）。
+         * 图片不提前解析：图片直接就绪（status=done），由模型按需用 dshomnifile 工具
+         * 或内置 read_image 处理，避免占用解析与发送等待。 */
         for (const ref of refs) {
+            const rec = this.records.get(ref)
+            if (rec !== undefined && rec.kind === 'image') {
+                rec.status = 'done'
+                continue
+            }
             this.startProcess(ref).catch(() => {})
         }
         /* 选完文件后自动聚焦 + 输入区保持可换行。 */
@@ -543,6 +550,12 @@ class OmnifileController {
             const draft = input?.state?.getSnapshot()?.draft
             if (typeof draft === 'string') question = draft.replace(/￼\s*/g, '').trim()
         } catch { /* ignore */ }
+        /* 图片：不提前解析/不等待/不发卡片——把源文件路径交给模型，由其按需用
+         * dshomnifile 工具（基座非多模态）或内置 read_image（基座多模态）处理。 */
+        if (record.kind === 'image') {
+            this.report('info', 'send-image-ref', { ref, sessionId: sid })
+            return '图片源文件：' + (record.path || record.name) + '\n'
+        }
         /* 确保本文件解析已启动（后台/发送共用同一 _processPromise）；不 await——统一等待在下方，
          * 使「取消（再次按下）」随时可中断，而不被某个尚未完成的 /process 卡住。 */
         this.startProcess(ref, signal, question).catch(() => {})

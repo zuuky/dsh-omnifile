@@ -30,7 +30,7 @@ const EXPECTED_ROUTE_PATHS = [
 function makeCtx() {
     const routes = []
     const settingsNs = []
-    let toolsCalls = 0
+    const toolsRegistered = []
     const ctx = {
         settings: {
             get: () => ({}),
@@ -39,7 +39,7 @@ function makeCtx() {
         logger: { debug() {}, info() {}, warn() {}, error() {} },
         get: (key) => {
             if (key === 'webServer') return { register: (route) => { routes.push(route) } }
-            if (key === 'tools') { toolsCalls += 1; return { register: () => { throw new Error('tools.register must not be called') } } }
+            if (key === 'tools') return { register: (tool) => { toolsRegistered.push(tool) } }
             if (key === 'credentials') return { resolve: async () => ({ value: '' }) }
             if (key === 'sessions') return { get: () => undefined }
             if (key === 'llm') return { listProviders: () => [], listModels: async () => [], listConfigurableProviders: () => [] }
@@ -47,11 +47,11 @@ function makeCtx() {
         },
         effect: (fn) => { const r = fn(); return typeof r === 'function' ? r : () => {} },
     }
-    return { ctx, routes, settingsNs, toolsCalls: () => toolsCalls }
+    return { ctx, routes, settingsNs, toolsRegistered }
 }
 
-test('apply：注册 omnifile 命名空间 + 10 条精确路由 + 不注册任何工具', () => {
-    const { ctx, routes, settingsNs, toolsCalls } = makeCtx()
+test('apply：注册 omnifile 命名空间 + 10 条精确路由 + 仅注册 dshomnifile 工具', () => {
+    const { ctx, routes, settingsNs, toolsRegistered } = makeCtx()
     let dispose
     assert.doesNotThrow(() => { dispose = apply(ctx, {}) }, 'apply 不抛错')
     assert.equal(typeof dispose, 'function', 'apply 返回 disposer')
@@ -75,8 +75,11 @@ test('apply：注册 omnifile 命名空间 + 10 条精确路由 + 不注册任�
         assert.equal(typeof r.handler, 'function', r.path + ' 有 handler')
     }
 
-    // 关键约束（req 9）：不注册任何工具
-    assert.equal(toolsCalls(), 0, 'apply 从未访问 tools 服务（不注册任何工具）')
+    // 关键约束（用户新增工具）：仅注册 1 个 dshomnifile 图片解析工具（不干预官方 read/read_image）
+    assert.equal(toolsRegistered.length, 1, '仅注册 1 个工具：' + JSON.stringify(toolsRegistered.map((t) => t && t.name)))
+    assert.equal(toolsRegistered[0]?.name, 'dshomnifile', '工具名为 dshomnifile')
+    assert.equal(typeof toolsRegistered[0]?.execute, 'function', 'dshomnifile 有 execute')
+    assert.ok(typeof toolsRegistered[0]?.description === 'string' && toolsRegistered[0].description.length > 20, '有完整 description 指导工具使用')
 
     // disposer 可调用且不抛错
     assert.doesNotThrow(() => dispose(), 'disposer 可调用')
