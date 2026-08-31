@@ -17,8 +17,6 @@ export declare function resolveProvider(ctx: any, cfg: Record<string, any>, agen
 export declare function modelSupportsImage(ctx: any, provider: string, model: string): Promise<boolean | undefined>;
 /** 多模态校验：模型不支持图片输入时抛可操作错误（dshomnifile 不对图片识别，提示用户）。 */
 export declare function assertModelSupportsImage(ctx: any, provider: string, model: string): Promise<void>;
-/** mediaType → 扩展名（图片落盘用）。 */
-export declare function extnameOfMedia(mediaType: string): string;
 /**
  * 直连兜底：官方 llm.stream + pi-ai adapter 链路不可用时，按 providerRef 直连
  * OpenAI 兼容 /chat/completions（image_url base64 + 非流式）。仅作为故障转移，官方链路优先。

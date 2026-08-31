@@ -16,7 +16,7 @@ import { loadVisionUtils } from './helpers.mjs'
 
 const {
     parseProviderRef, resolveProviderName, resolveProvider, modelSupportsImage, assertModelSupportsImage,
-    extnameOfMedia, enumerateModels, looksVision, createLimiter,
+    enumerateModels, looksVision, createLimiter,
 } = loadVisionUtils()
 
 /* ============ 1. providerRef 解析 ============ */
@@ -154,12 +154,3 @@ test('createLimiter：limit=2 时最多 2 个并发，等位动态恢复', async
     assert.deepEqual(results, ['ok', 'ok', 'ok', 'ok', 'ok'], '全部任务完成')
 })
 
-/* ============ 6. extnameOfMedia ============ */
-test('extnameOfMedia：mediaType → 扩展名', () => {
-    assert.equal(extnameOfMedia('image/png'), '.png')
-    assert.equal(extnameOfMedia('image/jpeg'), '.jpg')
-    assert.equal(extnameOfMedia('image/webp'), '.webp')
-    assert.equal(extnameOfMedia('image/gif'), '.gif')
-    assert.equal(extnameOfMedia('image/bmp'), '.bmp')
-    assert.equal(extnameOfMedia('application/octet-stream'), '.img')
-})

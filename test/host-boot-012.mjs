@@ -79,3 +79,70 @@ test('apply：注册 omnifile 命名空间 + 5 条精确路由 + 仅注册 dshom
     // disposer 可调用且不抛错
     assert.doesNotThrow(() => dispose(), 'disposer 可调用')
 })
+
+test('config/models 路由 handler：收到 (req, res)，把 JSON 写入真正的 res（回归：曾经 res=req 导致 400、设置页无法加载模型）', async () => {
+    const { ctx, routes } = makeCtx()
+    let dispose
+    dispose = apply(ctx, {})
+    const byPath = Object.fromEntries(routes.map((r) => [r.path, r.handler]))
+    const writeJsonRes = () => {
+        const parts = []
+        return {
+            setHeader() {}, writeHead: (code, headers) => { parts.push(['head', code]) }, end: (body) => { parts.push(['end', String(body ?? '')]) },
+            _parts: parts,
+        }
+    }
+    const req = { url: '/api/omnifile/config' }
+
+    const resCfg = writeJsonRes()
+    await byPath['/api/omnifile/config'](req, resCfg)
+    const cfgOut = resCfg._parts.filter((x) => x[0] === 'end').map((x) => x[1]).join('')
+    const cfgJson = JSON.parse(cfgOut)
+    assert.equal(cfgJson.ok, true, 'config 返回 ok:true，而不是 res=req 的 400')
+    assert.ok(cfgJson.limits && cfgJson.limits.maxFileBytes > 0, 'config 带 limits')
+
+    const resMod = writeJsonRes()
+    await byPath['/api/omnifile/models'](req, resMod)
+    const modOut = resMod._parts.filter((x) => x[0] === 'end').map((x) => x[1]).join('')
+    const modJson = JSON.parse(modOut)
+    assert.equal(modJson.ok, true, 'models 返回 ok:true')
+    assert.ok(Array.isArray(modJson.providers), 'models 返回 providers 数组')
+    dispose()
+})
+
+test('dshomnifile execute：paths 数组并发解析；文件夹/不存在路径不解析；abort 立即取消', async () => {
+    const { ctx, toolsRegistered } = makeCtx()
+    let dispose
+    dispose = apply(ctx, {})
+    const tool = toolsRegistered[0]
+
+    /* paths 数组逐条并发处理：不存在的路径返回提示而非抛错/遍历。 */
+    const multi = await tool.execute(
+        { paths: ['a.png', 'b.png'] },
+        { agent: { session: { header: { cwd: 'C:/w' } } }, signal: undefined },
+    )
+    assert.ok(String(multi.text).includes('a.png'), '第一条路径被处理')
+    assert.ok(String(multi.text).includes('b.png'), '第二条路径被处理')
+    assert.ok(String(multi.text).includes('引用的路径不存在'), '不存在路径返回提示，不抛错、不遍历')
+
+    /* 目录照：@ 到文件夹时直接返回“不支持解析”，绝不递归/触发多模态。 */
+    const dir = await tool.execute(
+        { path: '.' },
+        { agent: { session: { header: { cwd: 'D:/deepseek/dsh-omnifile' } } }, signal: undefined },
+    )
+    assert.ok(String(dir.text).includes('文件夹'), '文件夹引用返回不支持提示，不解析不遍历')
+    assert.ok(String(dir.text).includes('dsh-omnifile'), '提示带目录名')
+
+    /* 单路径：信号已中止时立即抛“解析已取消”，不进入多模态调用。 */
+    const aborted = new AbortController()
+    aborted.abort()
+    await assert.rejects(
+        () => tool.execute(
+            { path: 'a.png' },
+            { agent: { session: { header: { cwd: 'C:/w' } } }, signal: aborted.signal },
+        ),
+        /解析已取消/,
+        'abort 信号已触发时立即取消',
+    )
+    dispose()
+})

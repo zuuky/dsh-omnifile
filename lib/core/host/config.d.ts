@@ -26,7 +26,6 @@ export declare const Config: z<Schemastery.ObjectS<{
     maxBatchFiles: z<number, number>;
     logLevel: z<string, string>;
     pdfScan: z<string, string>;
-    pdfPython: z<string, string>;
 }>, Schemastery.ObjectT<{
     providerRef: z<string, string>;
     describePrompt: z<string, string>;
@@ -37,5 +36,4 @@ export declare const Config: z<Schemastery.ObjectS<{
     maxBatchFiles: z<number, number>;
     logLevel: z<string, string>;
     pdfScan: z<string, string>;
-    pdfPython: z<string, string>;
 }>>;

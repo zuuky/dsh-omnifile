@@ -122,7 +122,7 @@ export function registerRoutes(ctx: any, getConfig: () => Record<string, any>): 
     ctx.effect(() => webServer.register({
         kind: 'exact',
         path: '/api/omnifile/config',
-        handler: async (res: any) => {
+        handler: async (_req: any, res: any) => {
             try {
                 const cfg = getConfig()
                 return writeJson(res, 200, {
@@ -144,7 +144,7 @@ export function registerRoutes(ctx: any, getConfig: () => Record<string, any>): 
     ctx.effect(() => webServer.register({
         kind: 'exact',
         path: '/api/omnifile/models',
-        handler: async (res: any) => {
+        handler: async (_req: any, res: any) => {
             try {
                 const providers = (await enumerateModels(ctx)).filter((p: any) => p.image === true)
                 return writeJson(res, 200, { ok: true, providers })

@@ -69,7 +69,10 @@ export function extractFilesAll(content: any): ParsedFile[] {
 function mediaUrl(sessionId: string, path: string): string {
     return '/api/omnifile/media?sessionId=' + encodeURIComponent(String(sessionId || '')) + '&path=' + encodeURIComponent(String(path))
 }
-/** 伪造 chatNode 节点构造（与官方 chatNode 同形）。 */
+/** 伪造 chatNode 节点构造（与官方 chatNode 同形）。
+ *  location 固定为 unresolved：卡片按 anchorSeq（=用户消息 seq - 0.5）纯位置排序，
+ *  若传入 turn/step location，会被会话折叠逻辑提升到用户消息之后（显示在气泡下方）。
+ */
 export function chatNode(context: any, anchorSeq: number, data: any): any {
     return {
         key: context.key,
@@ -77,9 +80,7 @@ export function chatNode(context: any, anchorSeq: number, data: any): any {
         id: context.id,
         target: 'chat',
         anchorSeq,
-        location: (context.start && context.start.location)
-            || (context.matches && context.matches[0] && context.matches[0].location)
-            || { kind: 'unresolved' },
+        location: { kind: 'unresolved' },
         visibility: 'visible',
         data,
     }

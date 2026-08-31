@@ -46,7 +46,7 @@ function OmnifileSettings(props: any): any {
     const commit = () => {
         const target = draft || base
         const fields = ['providerRef', 'describePrompt', 'concurrency', 'maxTokens',
-            'maxBatchFiles', 'maxFileBytes', 'timeoutMs', 'logLevel', 'pdfScan', 'pdfPython']
+            'maxBatchFiles', 'maxFileBytes', 'timeoutMs', 'logLevel', 'pdfScan']
         const writes: Array<[string, any]> = fields
             .filter((key) => target[key] !== undefined && target[key] !== null)
             .map((key) => [key, target[key]])
@@ -112,7 +112,20 @@ function OmnifileSettings(props: any): any {
             field('并发数', numberInput('concurrency', 10, 1, 1, true), '同时识别图片的任务数，超过的自动排队等待，不拒绝（默认 10）'),
             field('最大 token', numberInput('maxTokens', 8192, 1, 128, true), '单次识图输出最大 token 数（默认 8192）'),
             field('超时 ms', numberInput('timeoutMs', 60000, 1000, 1000, true), '单次多模态调用超时毫秒数（默认 60000）'),
-            field('单文件 MB', numberInput('maxFileBytes', 50 * 1024 * 1024, 1, 1), '单个上传文件大小上限（MB），存储为字节数'),
+            field('单文件大小（MB）', React.createElement('input', {
+                className: 'omnifile-cfg-input',
+                type: 'number',
+                min: 1,
+                step: 1,
+                value: value.maxFileBytes === undefined || value.maxFileBytes === null
+                    ? 50
+                    : Math.round(Number(value.maxFileBytes) / (1024 * 1024)),
+                onChange: (e: any) => {
+                    const n = parseFloat(e.target.value)
+                    const mb = Number.isFinite(n) && n >= 1 ? Math.floor(n) : 50
+                    update(['maxFileBytes'], mb * 1024 * 1024)
+                },
+            }), '单个上传文件大小上限，单位 MB（默认 50MB）；保存为字节数，代码中统一按字节比较'),
             field('单次上传文件数', numberInput('maxBatchFiles', 20, 1, 1, true), '一次拖拽/粘贴/多选加入的文件总数上限（图片也是文件）'),
         ]),
         React.createElement('hr', { className: 'omnifile-cfg-divider' }),

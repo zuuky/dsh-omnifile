@@ -45,10 +45,16 @@ async function parseForTool(
     raw: string,
     question: string | undefined,
     agent?: any,
+    signal?: AbortSignal,
 ): Promise<string> {
+    if (signal !== undefined && signal.aborted === true) throw new Error('解析已取消')
+    /* @ 可能指向文件夹或会话等非文件引用：不是单个文件就不解析，避免遍历大量文件。 */
+    const stat = await fs.stat(raw).catch(() => null)
+    if (stat === null) return '\n引用的路径不存在（' + raw + '）：请确认是会话工作区内的单个文件'
+    if (stat.isDirectory()) return '\n引用的路径是文件夹（' + raw + '）：不支持解析，请引用具体的单个文件'
     const kind = fileKind(raw)
     if (kind === 'image') {
-        const text = await describeImageCached(ctx, cfg, raw, describePromptFor(cfg, question), undefined, agent)
+        const text = await describeImageCached(ctx, cfg, raw, describePromptFor(cfg, question), signal, agent)
         return '\n图片解析结果（' + raw + '）：\n' + text
     }
     if (kind === 'text') {
@@ -57,7 +63,7 @@ async function parseForTool(
     }
     if (kind === 'doc') {
         /* 用运行时 kind 变量（不用字面量）传入，避免打包器常量折叠掉其他分支 */
-        const result = await processFile(ctx, cfg, cwd, raw, kind, basename(raw))
+        const result = await processFile(ctx, cfg, cwd, raw, kind, basename(raw), undefined, signal)
         return '\n文档解析结果（' + raw + '）：\n' + result.markdown
     }
     return '\n该文件类型暂不支持解析（已忽略，可用本地软件打开查看）：' + raw
@@ -77,19 +83,25 @@ export function registerOmnifileTool(ctx: any, getConfig: () => Record<string, a
         name: TOOL_NAME,
         description:
             '按需解析用户上传或引用的文件并返回内容。'
-            + '用户会话中上传文件的引用形如「文件：<绝对路径>」，DSH 的 @ 文件引用形如「@<路径>」：'
+            + '用户会话中上传文件的引用形如「文件：<绝对路径>」，DSH 的 @ 文件引用形如 「@<路径>」 等等；'
             + '当你需要读取其中的内容时，调用本工具并把 path 设为该引用或路径：'
             + '  - 图片：交给配置的多模态大模型识别（自动携带识图模板与你对图片的问题/要求）；'
             + '    如果基座模型本身支持图片输入，请优先使用内置 read_image 工具，不要用本工具看图；'
             + '  - 文档（Word/Excel/PDF/PPT 等）：用 anydoc 提取文本，文档内嵌图片自动提取后交给多模态识别'
             + '    并按原位置组装为最终文本；若 anydoc 无法提取（如扫描 PDF），会把每一页转为图片识别后按页序组装；'
             + '  - 纯文本：直接返回内容；'
-            + '  - 其他类型（二进制等）：返回不支持提示，可建议用户用本地软件打开。',
+            + '  - 其他类型（二进制等）：返回不支持提示，可建议用户用本地软件打开。'
+            + '若需要一次查看/识别多个文件（如多张截图），把它们的路径放入 paths 数组，会并发解析并逐文件返回。'
+            + '只解析文件类型数，文件夹、会话、引用等非文件类型请勿传入本工具。',
         parameters: {
             path: {
                 type: 'string',
-                required: true,
-                description: '文件的绝对路径或引用（「文件：<路径>」或「@<路径>」），取自用户消息。',
+                description: '单个文件的绝对路径或引用（「文件：<路径>」或「@<路径>」），取自用户消息。',
+            },
+            paths: {
+                type: 'array',
+                items: { type: 'string' },
+                description: '可选：多个文件的路径数组；一次调用并发识别/解析多个文件（多图片时请用本参数提高效率），每项格式同 path。',
             },
             question: {
                 type: 'string',
@@ -103,16 +115,28 @@ export function registerOmnifileTool(ctx: any, getConfig: () => Record<string, a
         execute: async (args: any, exec: any) => {
             const cwd = exec?.agent?.session?.header?.cwd
             if (typeof cwd !== 'string' || cwd === '') throw new Error('当前会话没有工作目录')
-            const raw = resolveToolPath(cwd, args?.path)
             const question = typeof args?.question === 'string' && args.question.trim() !== ''
                 ? args.question.trim()
                 : undefined
+            /* 单路径（兼容）或 paths 数组；多文件并发解析，互不阻塞。 */
+            const raws = Array.isArray(args?.paths) && args.paths.length > 0
+                ? args.paths.map((it) => resolveToolPath(cwd, it))
+                : [resolveToolPath(cwd, args?.path)]
+            const signal = exec?.signal
             try {
                 const cfg = getConfig()
-                const text = await parseForTool(ctx, cfg, cwd, raw, question, exec?.agent)
+                const results = await Promise.all(raws.map((raw) =>
+                    parseForTool(ctx, cfg, cwd, raw, question, exec?.agent, signal)))
+                const text = results.length === 1
+                    ? results[0]
+                    : results.map((chunk, index) => {
+                        const head = '文件' + String(index + 1) + '（' + raws[index] + '）'
+                        return '\n' + head + ' 解析结果：\n' + chunk
+                    }).join('\n\n')
                 return { text }
             } catch (error) {
-                throw new Error('解析文件失败（' + raw + '）：' + messageOf(error))
+                const label = raws.length === 1 ? raws[0] : '多个文件'
+                throw new Error('解析文件失败（' + label + '）：' + messageOf(error))
             }
         },
         presentCall: (args: any) => ({

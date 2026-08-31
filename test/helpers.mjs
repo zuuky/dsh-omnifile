@@ -143,20 +143,16 @@ function loadTextUtils() {
     return eval('(' + scope + ')')()
 }
 
-/** 提取宿主序列化/解析相关纯函数（serializeDocument 位置组装核心）。 */
+/** 提取宿主文档解析相关纯函数（shouldScanPdfFallback：PDF 扫描页兜底策略）。 */
 function loadHostUtils() {
-    const anchors = ['async function serializeDocument', 'async function tableToMd', 'function inlineText']
+    const anchors = ['function shouldScanPdfFallback']
     let scope = '(function(){'
-    // serializeDocument 依赖的模块级常量 LIST_MARKER（列表符号映射）作为前置声明
-    const marker = extractFn(indexSrc, 'const LIST_MARKER =')
-    if (marker === null) throw new Error('可提取 const LIST_MARKER')
-    scope += '\n' + marker
     for (const anchor of anchors) {
         const fn = extractFn(indexSrc, anchor)
         if (!fn) throw new Error('可提取 ' + anchor)
         scope += '\n' + fn
     }
-    scope += '\nreturn { serializeDocument, tableToMd };\n})'
+    scope += '\nreturn { shouldScanPdfFallback };\n})'
     return eval('(' + scope + ')')()
 }
 
@@ -166,7 +162,7 @@ function loadHostUtils() {
 function loadVisionUtils(currentModelOfStub) {
     const anchors = ['function parseProviderRef', 'function resolveProviderName', 'async function resolveProvider',
         'async function modelSupportsImage', 'async function assertModelSupportsImage',
-        'function extnameOfMedia', 'const VISION_HINT_RE =', 'function catalogByNs', 'function looksVision',
+'const VISION_HINT_RE =', 'function catalogByNs', 'function looksVision',
         'async function enumerateModels', 'function createLimiter']
     let scope = '(function(currentModelOf){'
     for (const anchor of anchors) {
@@ -174,9 +170,30 @@ function loadVisionUtils(currentModelOfStub) {
         if (!fn) throw new Error('可提取 ' + anchor)
         scope += '\n' + fn
     }
-    scope += '\nreturn { parseProviderRef, resolveProviderName, resolveProvider, modelSupportsImage, assertModelSupportsImage, extnameOfMedia, enumerateModels, looksVision, createLimiter };\n})'
+    scope += '\nreturn { parseProviderRef, resolveProviderName, resolveProvider, modelSupportsImage, assertModelSupportsImage, enumerateModels, looksVision, createLimiter };\n})'
     const factory = eval('(' + scope + ')')
     return factory(currentModelOfStub || (() => undefined))
+}
+
+/** 提取 npx 调用参数构造纯函数（npxArgs）。 */
+function loadNpxArgs() {
+    const fn = extractFn(indexSrc, 'function npxArgs')
+    if (!fn) throw new Error('可提取 function npxArgs')
+    const scope = '(function(){' + '\n' + fn + '\nreturn npxArgs;\n})'
+    return eval('(' + scope + ')')()
+}
+
+/** 提取文档内嵌图片顺序相关纯函数（docxEmbeddedImageOrder / naturalCompare）。 */
+function loadDocMediaUtils() {
+    const anchors = ['function docxEmbeddedImageOrder', 'function naturalCompare']
+    let scope = '(function(){'
+    for (const anchor of anchors) {
+        const fn = extractFn(indexSrc, anchor)
+        if (!fn) throw new Error('可提取 ' + anchor)
+        scope += '\n' + fn
+    }
+    scope += '\nreturn { docxEmbeddedImageOrder, naturalCompare };\n})'
+    return eval('(' + scope + ')')()
 }
 
 /** 提取聊天卡片相关纯函数（omnifileChatDefinition / extractFilesAll / hasFileCard / chatNode /
@@ -203,4 +220,4 @@ function loadCardUtils() {
     return factory(SOURCE_REF)
 }
 
-export { ROOT, clientSrc, indexSrc, extractFn, el, els, textOf, bootClient, loadExtensionUtils, loadTextUtils, loadHostUtils, loadVisionUtils, loadCardUtils }
+export { ROOT, clientSrc, indexSrc, extractFn, el, els, textOf, bootClient, loadExtensionUtils, loadTextUtils, loadHostUtils, loadNpxArgs, loadDocMediaUtils, loadVisionUtils, loadCardUtils }

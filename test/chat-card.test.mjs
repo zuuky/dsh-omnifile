@@ -77,6 +77,7 @@ test('omnifileChatDefinition：user/message+append+含文件引用 → 渲染为
     assert.equal(node.target, 'chat')
     assert.equal(node.anchorSeq, 12 - 0.5, 'anchorSeq = seq - 0.5')
     assert.equal(node.visibility, 'visible')
+    assert.equal(node.location.kind, 'unresolved', 'location 固定 unresolved：按 seq 纯位置排序保证卡片在气泡上方')
 })
 
 test('omnifileChatDefinition：非 append / 无文件引用 / 非 user 事件 → match 为 null', () => {

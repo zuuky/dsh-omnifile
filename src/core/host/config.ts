@@ -35,11 +35,10 @@ export const Config = z.object({
     timeoutMs: z.number().default(60000).description('单次多模态调用的超时（毫秒）'),
     maxFileBytes: z.number().default(50 * 1024 * 1024).description('单个上传文件大小上限'),
     concurrency: z.number().default(10).description('调用多模态模型的并发数（默认 10）'),
-    maxTokens: z.number().default(8192).description('多模态模型单次输出最大 token 数（默认 8192）'),
+    maxTokens: z.number().default(16384).description('多模态模型单次输出最大 token 数（默认 16384）'),
     maxBatchFiles: z.number().default(20).description('单次上传文件总数上限（图片也是文件；默认 20）'),
     logLevel: z.string().default('warn').description('日志级别：debug/info/warn/error（debug 最详细，便于排障）'),
     pdfScan: z.string().default('auto').description('PDF 扫描页兜底：auto=仅当提取不到文本时逐页渲染识别；force=无论是否有文本都逐页渲染识别（适合扫描件与图文混排文档，成本较高）'),
-    pdfPython: z.string().default('').description('PDF 扫描页渲染所用 Python 解释器（已装好 pymupdf/fitz 模块）的路径；留空自动探测 python3/python。可用环境变量 DSH_OMNIFILE_PYTHON 覆盖'),
 })
 
 /* 旧 settings.yaml 中的多余键由 DSH settings 层自动忽略，不报错。 */

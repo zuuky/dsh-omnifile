@@ -159,18 +159,6 @@ function effectivePrompt(cfg: Record<string, any>, prompt?: string): string {
 }
 
 /** mediaType → 扩展名（图片落盘用）。 */
-export function extnameOfMedia(mediaType: string): string {
-    switch (String(mediaType).toLowerCase()) {
-        case 'image/png': return '.png'
-        case 'image/jpeg': return '.jpg'
-        case 'image/webp': return '.webp'
-        case 'image/gif': return '.gif'
-        case 'image/bmp': return '.bmp'
-        case 'image/avif': return '.avif'
-        case 'image/svg+xml': return '.svg'
-        default: return '.img'
-    }
-}
 
 /** 附件库可接受的图片 mediaType（与官方 LocalAttachmentStore 一致）。 */
 const ADMITTED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
@@ -231,6 +219,12 @@ export async function describeViaDirectHttp(
         ],
         stream: false,
         max_tokens: cfg.maxTokens >= 1 ? cfg.maxTokens : 8192,
+    }
+    /* 直连兼容 vllm/sglang/llamacpp：模板型框架显式关思考（llamacpp 忽略未知字段）。 */
+    const thinkingFormat = String(profile?.compat?.thinkingFormat ?? '')
+    if (/chat-template|deepseek|qwen|string-thinking|openrouter|together|baseten|zai/.test(thinkingFormat)
+        && thinkingFormat !== 'openai') {
+        body.chat_template_kwargs = { thinking: false }
     }
     if (signal !== undefined && signal.aborted) throw new Error('解析已取消')
     const controller = new AbortController()
@@ -308,18 +302,38 @@ export async function describeImage(
     if (signal !== undefined && typeof signal.addEventListener === 'function') {
         signal.addEventListener('abort', () => controller.abort(), { once: true })
     }
-    const assembler = new BlockAssembler()
-    try {
-        logger.debug('describeImage stream', { image: imagePath, provider, model, promptLen: finalPrompt.length })
-        for await (const chunk of llm.stream({
+    /* 识图一律禁止思考：reasoningEffort=off 时 pi-ai 的 qwen/deepseek 模板不再输出思考
+     * （兼容 vllm/sglang/llamacpp），识别更快、避免超时与内容被思考挤占截断。
+     * 若模型未声明 off 级别，回退到默认并告警。 */
+    const runStream = async (effort?: string) => {
+        const opts: Record<string, any> = {
             provider,
             model,
             messages: [userMessage],
             maxTokens: cfg.maxTokens >= 1 ? cfg.maxTokens : 8192,
             signal: controller.signal,
-        })) {
-            assembler.push(chunk)
         }
+        if (effort !== undefined) opts.reasoningEffort = effort
+        const box = new BlockAssembler()
+        for await (const chunk of llm.stream(opts)) box.push(chunk)
+        return box
+    }
+    const assembler: any = await (async () => {
+        try {
+            const box = await runStream('off')
+            return box
+        } catch (error) {
+            const msg = messageOf(error)
+            if (/reasoning effort|UNSUPPORTED_REASONING_EFFORT|does not support/i.test(msg)) {
+                logger.warn('vision 模型不支持 reasoningEffort=off，已回退到默认（可能带思考）',
+                    { provider, model, error: msg.slice(0, 200) })
+                return await runStream(undefined)
+            }
+            throw error
+        }
+    })()
+    try {
+        logger.debug('describeImage stream', { image: imagePath, provider, model, promptLen: finalPrompt.length, thinking: false })
         const blocks: any[] = assembler.blocks()
         const text = blocks
             .filter((b: any) => b.type === 'text')
@@ -388,7 +402,10 @@ export async function describeImageCached(
         return cached
     }
     logger.debug('describe cache MISS -> describe', { image: imagePath, hash: hash ? hash.slice(0, 8) : null, provider, model })
-    const text = await describeGate(cfg, () => describeImage(ctx, cfg, imagePath, finalPrompt, signal, agent))
+    const text = await describeGate(cfg, () => {
+        if (signal !== undefined && signal.aborted === true) throw new Error('识别已取消')
+        return describeImage(ctx, cfg, imagePath, finalPrompt, signal, agent)
+    })
     describeCacheSet(key, text)
     logger.debug('describe cached', { image: imagePath, len: text.length })
     return text

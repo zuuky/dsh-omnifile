@@ -167,7 +167,7 @@ function registerFileCodec(ctx: any, controller: OmnifileController): void {
         return triggers.registerSource({
             trigger: '@',
             name: SOURCE,
-            order: 10,
+            order: -10, /* 排在最前：@ 选中文件默认走本插件同一套「chip + 文件引用」流程 */
             candidates: async (session: any, req: any) => {
                 /* 复用 DSH 官方工作区文件索引（remote.fileReferences），只列文件（不递归目录）。 */
                 const fileRefs = ctx.remote && ctx.remote.fileReferences

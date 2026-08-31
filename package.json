@@ -65,9 +65,7 @@
       "platform": "web"
     }
   },
-  "dependencies": {
-    "@firecrawl/anydoc": "^0.1.9"
-  },
+  "dependencies": {},
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.1",
     "@deepseek-ai/dsh-llm": "^0.1.2-alpha.1",

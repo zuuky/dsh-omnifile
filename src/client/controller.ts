@@ -256,17 +256,24 @@ class OmnifileController {
         if (dropped > 0) {
             failures.push('本次一次最多添加 ' + maxBatch + ' 个文件，已自动截断：后 ' + dropped + ' 个（共 ' + files.length + ' 个）未添加')
         }
-        /* 统一「落盘 → chip」：不提前解析，也不锁定/干预发送——由模型按需调用 dshomnifile 工具解析。 */
+        /* 统一「落盘 → chip」，多文件并发上传互不阻塞：不提前解析，也不锁定/干预发送——
+         * 由模型按需调用 dshomnifile 工具解析。 */
         const refs: string[] = []
-        for (const file of allowed) {
+        const outcomes = await Promise.all(allowed.map(async (file) => {
             try {
                 const ref = await this.addNonImage(sessionId, input, file)
-                if (ref === null) failures.push('「' + file.name + '」未添加')
-                else refs.push(ref)
+                return { ok: ref !== null, ref }
             } catch (error) {
-                failures.push('「' + file.name + '」添加失败：' + messageOf(error))
+                return { ok: false, message: '「' + file.name + '」添加失败：' + messageOf(error) }
             }
-        }
+        }))
+        outcomes.forEach((outcome) => {
+            if (outcome.ok) {
+                if (typeof outcome.ref === 'string') refs.push(outcome.ref)
+            } else {
+                failures.push(outcome.message || '文件未添加')
+            }
+        })
         if (failures.length > 0) {
             try { input.notify('error', failures.join('；')) } catch { /* ignore */ }
         }

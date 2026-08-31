@@ -68,7 +68,8 @@ function resolveToolPath(cwd: string, rawPath: unknown): string {
         if (raw.length >= 2 && raw.startsWith('"') && raw.endsWith('"')) raw = raw.slice(1, -1)
     }
     raw = raw.replace(/[\\/]+$/, '')
-    return assertWorkspacePath(cwd, raw)
+    /* 相对路径（@ 工作区文件选择）按会话 cwd 归一，绝对路径原样保留。 */
+    return workspaceResolve(cwd, raw)
 }
 
 /** 由源文件路径推导解析结果路径（<workspace>/uploads/<源文件名>.md）。 */

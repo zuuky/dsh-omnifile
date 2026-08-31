@@ -4,13 +4,13 @@
  *
  * 覆盖：
  *  - 多编码文本解码（UTF-8/16/32 BOM、无 BOM UTF-16、GB18030 回退、二进制检测）；
- *  - anydoc 结构化 Document 的「位置组装」：内嵌图片 inline 在原位置替换为多模态描述，
- *    heading/paragraph/list/table 内的图片同样命中（req 4 核心）。
- * 实现从 lib/index.js（宿主 bundle）按源码提取纯函数：decodeText/isBinaryish、serializeDocument。
+ *  - PDF 扫描页兜底策略（pdfScan auto/force）；
+ *  - npx 工具参数构造（anydoc 文档解析、pdf-to-png-converter PDF 渲染）。
+ * 实现从 lib/index.js（宿主 bundle）按源码提取纯函数。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { loadTextUtils, loadHostUtils } from './helpers.mjs'
+import { loadTextUtils, loadHostUtils, loadNpxArgs, loadDocMediaUtils } from './helpers.mjs'
 
 /* ============ 1. 文本解码（多编码） ============ */
 test('decodeText：UTF-8 BOM / UTF-16LE BOM / UTF-32LE BOM / 无 BOM UTF-16', () => {
@@ -48,61 +48,45 @@ test('isBinaryish：文本 vs 二进制（NUL 占比 / 控制字符占比）', (
     assert.equal(isBinaryish(Buffer.from(ctrl, 'utf8'), ctrl), true, '控制字符占比高判二进制')
 })
 
-/* ============ 2. 位置组装（req 4 核心） ============ */
-const imgInline = (assetId, alt) => ({ kind: 'image', source: { kind: 'asset', assetId }, alt })
-
-test('serializeDocument：段落内嵌图片在原位置替换为多模态描述', async () => {
-    const { serializeDocument } = loadHostUtils()
-    const doc = {
-        blocks: [
-            { kind: 'heading', level: 2, content: [{ kind: 'text', text: '标题' }] },
-            // 第一段：文 A + 图片 + 文 B —— 图片被 onImage 描述替换，保持「A 图 B」顺序
-            { kind: 'paragraph', content: [{ kind: 'text', text: 'A' }, imgInline(0, '图表'), { kind: 'text', text: 'B' }] },
-            { kind: 'paragraph', content: [{ kind: 'text', text: '第二段' }] },
-        ],
-    }
-    const md = await serializeDocument(doc, async (assetId) => '【图片 描述' + assetId + '】')
-    assert.ok(md.includes('## 标题'), 'heading 输出')
-    assert.ok(md.indexOf('A') < md.indexOf('【图片 描述0】'), '图片描述位于文 A 之后')
-    assert.ok(md.indexOf('【图片 描述0】') < md.indexOf('B'), '图片描述位于文 B 之前')
-    assert.ok(md.includes('第二段'), '后续段落保留')
+/* ============ 2. PDF 扫描页兜底策略（pdfScan） ============ */
+test('shouldScanPdfFallback：auto=仅文本提取不出去扫描兜底；force=总是逐页识别', () => {
+    const { shouldScanPdfFallback } = loadHostUtils()
+    assert.equal(shouldScanPdfFallback({ pdfScan: 'auto' }, true, true), true, 'auto + 文本失败 → 扫描')
+    assert.equal(shouldScanPdfFallback({ pdfScan: 'auto' }, true, false), false, 'auto + 文本成功 → 不扫描')
+    assert.equal(shouldScanPdfFallback({ pdfScan: 'force' }, true, true), true, 'force + 失败 → 扫描')
+    assert.equal(shouldScanPdfFallback({ pdfScan: 'force' }, true, false), true, 'force + 成功 → 仍扫描')
+    assert.equal(shouldScanPdfFallback({ pdfScan: 'force' }, false, true), false, '非 PDF 不扫描')
+    assert.equal(shouldScanPdfFallback({}, true, true), true, '缺省 auto')
 })
 
-test('serializeDocument：列表/引用内图片命中 + 外部图片保留 URL + 无模型图片保留 alt', async () => {
-    const { serializeDocument } = loadHostUtils()
-    const doc = {
-        blocks: [
-            { kind: 'list', list: { marker: 'bullet', items: [{ blocks: [{ kind: 'paragraph', content: [imgInline(1, '图1'), { kind: 'text', text: '条目说明' }] }] }] } },
-            { kind: 'blockQuote', blocks: [{ kind: 'paragraph', content: [imgInline(2, '图2')] }] },
-            { kind: 'paragraph', content: [{ kind: 'image', source: { kind: 'external', url: 'http://x/a.png' }, alt: '外链图' }] },
-            // assetId 为 undefined，onImage 返回空 → 回退保留 alt 占位
-            { kind: 'paragraph', content: [{ kind: 'image', source: { kind: 'asset', assetId: undefined }, alt: '无模型图' }] },
-        ],
-    }
-    const md = await serializeDocument(doc, async (assetId) => assetId === undefined ? '' : '【识别结果】')
-    assert.ok(md.includes('- 【识别结果】条目说明'), '列表内图片替换并保持结构')
-    assert.ok(md.includes('> 【识别结果】'), '引用内图片替换')
-    assert.ok(md.includes('![外链图](http://x/a.png)'), '外部图片保留 markdown 链接')
-    assert.ok(md.includes('（图片：无模型图）'), '无 assetId 图片回退保留 alt 占位')
+/* ============ 3. npx 工具参数构造（doc/PDF 渲染统一走 npx） ============ */
+test('npxArgs：npx -y <pkg> <args> 参数拼接', () => {
+    const r = loadNpxArgs()
+    assert.deepEqual(r(['@firecrawl/anydoc', 'a.pdf']), ['-y', '@firecrawl/anydoc', 'a.pdf'], 'anydoc 调用参数')
+    assert.deepEqual(r(['pdf-to-png-converter', 'x.pdf', '--output-folder', 'out']),
+        ['-y', 'pdf-to-png-converter', 'x.pdf', '--output-folder', 'out'], 'pdf 渲染调用参数')
 })
 
-test('serializeDocument：表格网格内图片替换', async () => {
-    const { serializeDocument } = loadHostUtils()
-    const doc = {
-        blocks: [
-            {
-                kind: 'table',
-                table: {
-                    headerRows: 1,
-                    grid: [
-                        [{ cell: { blocks: [{ kind: 'paragraph', content: [{ kind: 'text', text: '列' }] }] } }],
-                        [{ cell: { blocks: [{ kind: 'paragraph', content: [imgInline(3, '表内图')] }] } }],
-                    ],
-                },
-            },
-        ],
-    }
-    const md = await serializeDocument(doc, async () => '【表内识别】')
-    assert.ok(md.includes('【表内识别】'), '表格单元格内图片替换为描述')
-    assert.ok(md.includes('|'), '表格分隔符保留')
+/* ============ 4. 文档内嵌图片顺序（docxEmbeddedImageOrder / naturalCompare） ============ */
+test('docxEmbeddedImageOrder：按 document.xml 中 r:embed 顺序排定媒体文件', () => {
+    const { docxEmbeddedImageOrder } = loadDocMediaUtils()
+    const docXml = '<w:document><w:body><w:p><w:drawing><a:blip r:embed="rIdImg2"/></w:drawing></w:p>'
+        + '<w:p><w:drawing><a:blip r:embed="rIdImg1"/></w:drawing></w:p></w:body></w:document>'
+    const relsXml = '<Relationships><Relationship Id="rIdImg1" Target="media/image1.png"/>'
+        + '<Relationship Id="rIdImg2" Target="media/image2.png"/></Relationships>'
+    assert.deepEqual(docxEmbeddedImageOrder(docXml, relsXml), ['media/image2.png', 'media/image1.png'],
+        '按正文引用顺序（image2 在前）+ rels 映射 Target')
+})
+
+test('docxEmbeddedImageOrder：rels 缺失的 rId 跳过', () => {
+    const { docxEmbeddedImageOrder } = loadDocMediaUtils()
+    const docXml = '<w:document><w:drawing><a:blip r:embed="rIdImg1"/></w:drawing><w:drawing><a:blip r:embed="rIdMissing"/></w:drawing></w:document>'
+    const relsXml = '<Relationships><Relationship Id="rIdImg1" Target="media/a.png"/></Relationships>'
+    assert.deepEqual(docxEmbeddedImageOrder(docXml, relsXml), ['media/a.png'], '缺失 rels 的引用被跳过')
+})
+
+test('naturalCompare：数值感知排序（image2 在 image10 前）', () => {
+    const { naturalCompare } = loadDocMediaUtils()
+    const list = ['image10.png', 'image2.png', 'image1.png', 'image20.png'].sort(naturalCompare)
+    assert.deepEqual(list, ['image1.png', 'image2.png', 'image10.png', 'image20.png'], '自然数字排序')
 })
