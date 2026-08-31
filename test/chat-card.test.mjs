@@ -89,25 +89,42 @@ test('omnifileChatDefinition：非 append / 无文件卡 / 非 user 事件 → m
 })
 
 /* ============ 4. 卡片渲染（bootClient） ============ */
-test('卡片渲染：doc 文件生成 ParseBlock，正确接线 file/openPath/loadParsed', () => {
+test('卡片渲染：旧 marker（hasMd）doc 文件生成 ParseBlock，正确接线 file/openPath/loadParsed', () => {
     const b = bootClient()
     b.elements.length = 0
     let loadParsedArgs = null
     b.renderComp(b.chat, {
-        node: { data: { files: [{ path: 'C:/w/uploads/报告.md', name: '报告', kind: 'doc', sourcePath: 'C:/w/docs/报告.docx' }] } },
+        node: { data: { files: [{ path: 'C:/w/uploads/报告.md', name: '报告', kind: 'doc', hasMd: true, sourcePath: 'C:/w/docs/报告.docx' }] } },
         sessionId: 's1',
         openPath: (p) => { loadParsedArgs = p },
         loadParsed: () => Promise.resolve('md'),
     })
     assert.equal(els(b.elements, 'omnifile-chat-group').length, 1, '分组渲染')
-    // ParseBlock 是子组件（stub 不递归渲染），断言其 props 接线正确（req 7 的文件卡数据）
+    // ParseBlock 是子组件（stub 不递归渲染），断言其 props 接线正确
     const block = b.elements.find((e) => e && e.props && e.props.file)
-    assert.ok(block, 'doc 文件生成 ParseBlock 元素')
+    assert.ok(block, 'hasMd doc 生成 ParseBlock 元素')
     assert.equal(block.props.file.path, 'C:/w/uploads/报告.md')
     assert.equal(block.props.file.name, '报告')
     assert.equal(block.props.sessionId, 's1')
     assert.equal(typeof block.props.openPath, 'function')
     assert.equal(typeof block.props.loadParsed, 'function')
+})
+
+test('卡片渲染：新「文件：」引用（无 md）渲染为一行 + 📂（本地打开）', () => {
+    const b = bootClient()
+    b.elements.length = 0
+    let opened = null
+    b.renderComp(b.chat, {
+        node: { data: { files: [{ path: 'C:/w/uploads/a.docx', name: 'a.docx', kind: 'other', hasMd: false, sourcePath: 'C:/w/uploads/a.docx' }] } },
+        sessionId: 's1',
+        openPath: (p) => { opened = p },
+        loadParsed: () => Promise.resolve(''),
+    })
+    assert.equal(els(b.elements, 'omnifile-chat-files').length, 1, '渲染文件行')
+    const card = el(b.elements, 'omnifile-chat-card')
+    assert.ok(card, '可点击打开的行')
+    card.props.onClick()
+    assert.equal(opened, 'C:/w/uploads/a.docx', '点击 📂 调用 openPath 本地打开')
 })
 
 test('卡片渲染：图片文件渲染为缩略图块（可预览/展开）', () => {

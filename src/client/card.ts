@@ -44,6 +44,7 @@ interface ParsedFile {
     path?: string
     sourcePath?: string
     image?: boolean
+    hasMd?: boolean
 }
 
 /** 发送的追加型 user/message 是否含文件卡片标记（文档 marker 或图片源引用）。 */
@@ -74,11 +75,11 @@ function isAppendSurfaceEvent(event: any): boolean {
     return SURFACE_EVENT_TYPES.has(event.type) && event.surfaceOp === 'append'
 }
 
-/** 图片引用 marker：`图片源文件：<绝对路径>`（不提前解析；模型可用 dshomnifile 工具或内置 read_image）。 */
-const IMG_SRC_PREFIX = '图片源文件：'
-const IMG_SRC_RE = /图片源文件：\s*([^\r\n]+)/g
+/** 文件引用 marker：`文件：<绝对路径>`（不提前解析；模型用 dshomnifile 工具按需解析）。 */
+const IMG_SRC_PREFIX = '文件：'
+const IMG_SRC_RE = /文件：\s*([^\r\n]+)/g
 
-/** 从消息正文提取展示用文件清单（文档 marker + 图片源引用）。 */
+/** 从消息正文提取展示用文件清单（新「文件：」引用 + 旧「解析后保存路径」marker 兼容）。 */
 function extractFilesAll(content: any): ParsedFile[] {
     const files: ParsedFile[] = []
     const text = textOf(content)
@@ -99,18 +100,28 @@ function extractFilesAll(content: any): ParsedFile[] {
                 kind: parsed ? KIND_DOC : KIND_OTHER,
                 path,
                 sourcePath,
+                hasMd: parsed,
                 image: /\.(png|jpe?g|gif|webp|bmp|svg|avif|tiff?)$/i.test(String(sourcePath || path)),
             })
         }
     }
-    /* 图片引用（不解析）：展示为缩略图，供用户预览；路径不显示在气泡内（渲染层隐藏）。 */
+    /* 新「文件：」引用（不解析）：每条一个文件，图片展示缩略图（可预览）；
+     * 路径不显示在气泡内（渲染层隐藏），模型可用 dshomnifile 工具解析。 */
     IMG_SRC_RE.lastIndex = 0
-    let img: RegExpExecArray | null
-    while ((img = IMG_SRC_RE.exec(text)) !== null) {
-        const p = String(img[1] || '').trim()
-        if (p === '' || seen['img:' + p]) continue
-        seen['img:' + p] = true
-        files.push({ name: basenameOf(p) || '图片', kind: 'image', path: p, sourcePath: p, image: true })
+    let ref: RegExpExecArray | null
+    while ((ref = IMG_SRC_RE.exec(text)) !== null) {
+        const p = String(ref[1] || '').trim()
+        if (p === '' || seen['ref:' + p]) continue
+        seen['ref:' + p] = true
+        const image = /\.(png|jpe?g|gif|webp|bmp|svg|avif|tiff?)$/i.test(p)
+        files.push({
+            name: basenameOf(p) || '文件',
+            kind: image ? 'image' : KIND_OTHER,
+            path: p,
+            sourcePath: p,
+            hasMd: false,
+            image,
+        })
     }
     return files
 }
@@ -300,7 +311,7 @@ function ImagePreviewOverlay(props: any): any {
     )
 }
 
-/** 聊天卡片分组：一条消息的所有文件，逐行展示。图片显示缩略图并可预览。 */
+/** 聊天卡片分组：一条消息的所有文件，逐行展示。图片显示缩略图并可预览；每行右侧 📂 本地打开。 */
 export function OmnifileFilesCard(props: any): any {
     const node = props.node
     const files = ((node && node.data && node.data.files) || []).filter((f: any) =>
@@ -320,7 +331,8 @@ export function OmnifileFilesCard(props: any): any {
                     onPreview: (t: any) => setPreview({ ...t, openPath: () => props.openPath && props.openPath(file.sourcePath || file.path) }),
                 })
             }
-            if (file.kind === KIND_DOC || file.kind === KIND_TEXT) {
+            if ((file.kind === KIND_DOC || file.kind === KIND_TEXT) && file.hasMd) {
+                /* 历史消息（旧「解析后保存路径」marker）：保留展开/收缩能力 */
                 return React.createElement(ParseBlock, {
                     key,
                     file,
@@ -329,6 +341,7 @@ export function OmnifileFilesCard(props: any): any {
                     loadParsed: props.loadParsed,
                 })
             }
+            /* 新「文件：」引用：一行文件名 + 右侧 📂（本地打开）。 */
             return React.createElement('div', { key, className: 'omnifile-chat-files' },
                 React.createElement('button', {
                     type: 'button',
@@ -366,7 +379,7 @@ function installMarkerHiding(ctx: any): void {
             + '|' + MARKER_STATUS_FAILED + ')'
         const markerRe = new RegExp('(\\r?\\n)?' + escapeRegExp(MARKER_PREFIX)
             + '(.+?)（(' + statusGroup + '[^）]*)）(\\r?\\n)?', 'g')
-        const imageRe = /(\r?\n)?图片源文件：\s*[^\r\n]+(\r?\n)?/g
+        const imageRe = /(\r?\n)?文件：\s*[^\r\n]+(\r?\n)?/g
         const ranges: Array<{ start: number; end: number }> = []
         let m: RegExpExecArray | null
         while ((m = markerRe.exec(text)) !== null) {

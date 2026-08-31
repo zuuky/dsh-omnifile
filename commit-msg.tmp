@@ -1,0 +1,19 @@
+refactor(简化终版): 所有文件不提前解析、不做发送锁——统一交给 dshomnifile 工具；气泡上方文件行+📂，路径隐藏
+
+用户方案：上传后直接发送（无解析等待、无锁定/取消），模型按需调用 dshomnifile 工具解析；
+气泡内不显示绝对路径，改为在用户气泡上方逐行列出文件，每行右侧 📂 用本地软件打开。
+
+- controller：删除全部发送锁/排队/等待/取消机制（blocks、enterWaitingSend、
+  cancelWaitingSend、maybeAutoSend、hasPendingFiles、waitSessionParsed、_sendSignal 等）；
+  serialize 简化为只返回「文件：<绝对路径>」引用（图片/文档统一，不触发 /process）；
+  addFiles 只「save → chip」，不启动任何解析；status=ready。
+- intake：删除 installSendLock（Enter/按钮拦截全部移除，发送完全交给官方）；dock 简化
+  为纯 chip（名 +「已就绪」+ ×），无进度行/无锁定提示。
+- card：marker 统一「文件：<路径>」；hasFileCard/extractFilesAll 支持新引用并兼容旧
+  「解析后保存路径」marker（历史消息仍可展开）；卡片=每行(图标/缩略图+文件名)+右侧 📂；
+  图片行显示缩略图并可灯箱预览；「文件：」行在气泡内视觉隐藏。
+- host dshomnifile 工具丰富：图片→多模态（自动携带用户问题）；文档→anydoc 提取 Markdown；
+  纯文本→直读；其他/二进制→返回不支持提示（建议本地打开）。uploads 内路径校验保留。
+
+测试：重写 file-intake（serialize 引用/不解析/无锁/dock 简化）、更新 chat-card（新引用行、
+hasMd 兼容、图片缩略图）。验证：pnpm build + typecheck + 39 条 node:test 全过。
