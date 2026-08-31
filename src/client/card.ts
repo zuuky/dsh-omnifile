@@ -46,37 +46,11 @@ interface ParsedFile {
     image?: boolean
 }
 
-/** 从消息正文提取展示用文件清单（marker 条目）。 */
-function extractFiles(content: any): ParsedFile[] {
-    const files: ParsedFile[] = []
-    const text = textOf(content)
-    const seen: Record<string, boolean> = {}
-    if (PARSE_RE === null) return files
-    PARSE_RE.lastIndex = 0
-    let m: RegExpExecArray | null
-    while ((m = PARSE_RE.exec(text)) !== null) {
-        const path = String(m[1] || '').trim()
-        if (path === '' || seen[path]) continue
-        const statusTail = String(m[2] || '')
-        const parsed = statusTail.indexOf(MARKER_STATUS_OK) === 0
-        const sourcePath = sourcePathOf(statusTail)
-        const name = parsed ? basenameOf(path).replace(/\.md$/i, '') : basenameOf(path)
-        seen[path] = true
-        files.push({
-            name: name || '文件',
-            kind: parsed ? KIND_DOC : KIND_OTHER,
-            path,
-            sourcePath,
-            image: /\.(png|jpe?g|gif|webp|bmp|svg|avif|tiff?)$/i.test(String(sourcePath || path)),
-        })
-    }
-    return files
-}
-
-/** 发送的追加型 user/message 是否含文件卡片标记。 */
+/** 发送的追加型 user/message 是否含文件卡片标记（文档 marker 或图片源引用）。 */
 export function hasFileCard(content: any): boolean {
     const text = textOf(content)
-    return PARSE_MARKER_RE !== null && PARSE_MARKER_RE.test(text)
+    return (PARSE_MARKER_RE !== null && PARSE_MARKER_RE.test(text))
+        || text.indexOf(IMG_SRC_PREFIX) >= 0
 }
 
 /** 伪造 chatNode 节点构造（与官方 chatNode 同形）。 */
@@ -98,6 +72,47 @@ function chatNode(context: any, anchorSeq: number, data: any): any {
 const SURFACE_EVENT_TYPES = new Set(['user/message', 'assistant/message', 'tool/result'])
 function isAppendSurfaceEvent(event: any): boolean {
     return SURFACE_EVENT_TYPES.has(event.type) && event.surfaceOp === 'append'
+}
+
+/** 图片引用 marker：`图片源文件：<绝对路径>`（不提前解析；模型可用 dshomnifile 工具或内置 read_image）。 */
+const IMG_SRC_PREFIX = '图片源文件：'
+const IMG_SRC_RE = /图片源文件：\s*([^\r\n]+)/g
+
+/** 从消息正文提取展示用文件清单（文档 marker + 图片源引用）。 */
+function extractFilesAll(content: any): ParsedFile[] {
+    const files: ParsedFile[] = []
+    const text = textOf(content)
+    const seen: Record<string, boolean> = {}
+    if (PARSE_RE !== null) {
+        PARSE_RE.lastIndex = 0
+        let m: RegExpExecArray | null
+        while ((m = PARSE_RE.exec(text)) !== null) {
+            const path = String(m[1] || '').trim()
+            if (path === '' || seen[path]) continue
+            const statusTail = String(m[2] || '')
+            const parsed = statusTail.indexOf(MARKER_STATUS_OK) === 0
+            const sourcePath = sourcePathOf(statusTail)
+            const name = parsed ? basenameOf(path).replace(/\.md$/i, '') : basenameOf(path)
+            seen[path] = true
+            files.push({
+                name: name || '文件',
+                kind: parsed ? KIND_DOC : KIND_OTHER,
+                path,
+                sourcePath,
+                image: /\.(png|jpe?g|gif|webp|bmp|svg|avif|tiff?)$/i.test(String(sourcePath || path)),
+            })
+        }
+    }
+    /* 图片引用（不解析）：展示为缩略图，供用户预览；路径不显示在气泡内（渲染层隐藏）。 */
+    IMG_SRC_RE.lastIndex = 0
+    let img: RegExpExecArray | null
+    while ((img = IMG_SRC_RE.exec(text)) !== null) {
+        const p = String(img[1] || '').trim()
+        if (p === '' || seen['img:' + p]) continue
+        seen['img:' + p] = true
+        files.push({ name: basenameOf(p) || '图片', kind: 'image', path: p, sourcePath: p, image: true })
+    }
+    return files
 }
 
 /** 聊天文件卡片的事件定义（match → start → buildViewNode）。
@@ -123,7 +138,7 @@ export function omnifileChatDefinition(report?: (tag: string, detail?: Record<st
         },
         start: (context: any, match: any) => {
             try {
-                const files = extractFiles(match.event.data.content)
+                const files = extractFilesAll(match.event.data.content)
                 if (files.length === 0) return null
                 rep('card-start', { id: match.event.data.id, files: files.map((f) => f.name) })
                 return {
@@ -225,44 +240,15 @@ function ParseBlock(props: any): any {
     )
 }
 
-/** 图片文件卡片：缩略图 + 展开/收缩解析 md；点缩略图 → 灯箱预览大图。 */
+/** 图片文件卡片：缩略图 + 点击灯箱预览大图（图片不提前解析，故无展开/收缩、无本地打开）。 */
 function ImageBlock(props: any): any {
     const file = props.file
     const sourcePath = file.sourcePath || file.path
-    const [expanded, setExpanded] = React.useState(false)
-    const [body, setBody] = React.useState<string | null>(null)
-    const [error, setError] = React.useState<string | null>(null)
     const mediaUrl = (typeof props.sessionId === 'string' && props.sessionId !== '' && sourcePath)
         ? '/api/omnifile/media?sessionId=' + encodeURIComponent(props.sessionId) + '&path=' + encodeURIComponent(sourcePath)
         : null
-    const toggle = (ev: any) => {
-        ev.stopPropagation()
-        if (expanded) { setExpanded(false); return }
-        setExpanded(true)
-        if (body !== null || error !== null) return
-        if (typeof props.loadParsed !== 'function') { setError('加载解析内容不可用'); return }
-        props.loadParsed(props.sessionId, file)
-            .then((text: string) => setBody(text))
-            .catch((e: any) => setError(messageOf(e)))
-    }
-    const onKeyDownRow = (e: any) => {
-        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(e) }
-    }
-    const bodyView = expanded
-        ? body !== null
-            ? React.createElement('div', { className: 'omnifile-parse-body' },
-                React.createElement('pre', { className: 'omnifile-parse-pre' }, body))
-            : error !== null
-                ? React.createElement('div', { className: 'omnifile-parse-hint omnifile-parse-error' }, '加载解析内容失败：' + error)
-                : React.createElement('div', { className: 'omnifile-parse-hint' }, '正在加载...')
-        : null
     const thumb = mediaUrl !== null
-        ? React.createElement('img', {
-            className: 'omnifile-thumb',
-            src: mediaUrl,
-            alt: file.name,
-            loading: 'lazy',
-        })
+        ? React.createElement('img', { className: 'omnifile-thumb', src: mediaUrl, alt: file.name, loading: 'lazy' })
         : React.createElement('span', { className: 'omnifile-thumb-fallback', 'aria-hidden': 'true' }, '🖼️')
     return React.createElement('div', { className: 'omnifile-parse-block' },
         React.createElement('div', { className: 'omnifile-parse-row omnifile-parse-row-image' },
@@ -277,33 +263,12 @@ function ImageBlock(props: any): any {
                 },
             }, thumb),
             React.createElement('div', { className: 'omnifile-parse-meta' },
-                React.createElement('div', {
-                    className: 'omnifile-parse-row',
-                    role: 'button',
-                    tabIndex: 0,
-                    'aria-expanded': expanded,
-                    'aria-label': (expanded ? LBL_COLLAPSE : LBL_EXPAND) + '：' + file.name,
-                    title: expanded ? LBL_COLLAPSE : LBL_EXPAND,
-                    onClick: toggle,
-                    onKeyDown: onKeyDownRow,
-                },
+                React.createElement('div', { className: 'omnifile-parse-row' },
                     React.createElement('span', { className: 'omnifile-parse-icon' }, iconFor(file.kind, file.name)),
                     React.createElement('span', { className: 'omnifile-parse-title' }, file.name),
-                    React.createElement('span', { className: 'omnifile-parse-caret', 'aria-hidden': 'true' }, expanded ? '▾' : '▸'),
                 ),
-                React.createElement('button', {
-                    type: 'button',
-                    className: 'omnifile-parse-open',
-                    'aria-label': LBL_OPEN_SOURCE + '：' + file.name,
-                    title: (sourcePath || '') + '（' + LBL_OPEN_SOURCE + '）',
-                    onClick: (ev: any) => {
-                        ev.stopPropagation()
-                        if (typeof props.openPath === 'function') props.openPath(sourcePath)
-                    },
-                }, '📂'),
             ),
         ),
-        bodyView,
     )
 }
 
@@ -331,15 +296,6 @@ function ImagePreviewOverlay(props: any): any {
             target.url !== null
                 ? React.createElement('img', { className: 'omnifile-lightbox-img', src: target.url, alt: target.file.name })
                 : React.createElement('div', { className: 'omnifile-lightbox-empty' }, '图片不可用'),
-            React.createElement('div', { className: 'omnifile-lightbox-open' },
-                React.createElement('button', {
-                    type: 'button',
-                    className: 'omnifile-lightbox-openbtn',
-                    onClick: () => {
-                        if (typeof target.openPath === 'function') target.openPath()
-                    },
-                }, '用本地默认程序打开'),
-            ),
         ),
     )
 }
@@ -405,13 +361,18 @@ function installMarkerHiding(ctx: any): void {
     const hideMarkerInText = (textNode: any) => {
         if (textNode.parentNode === null || insideHidden(textNode)) return
         const text = String(textNode.nodeValue || '')
+        if (text.indexOf(MARKER_PREFIX) < 0 && text.indexOf(IMG_SRC_PREFIX) < 0) return
         const statusGroup = '(?:' + MARKER_STATUS_OK + '|' + MARKER_STATUS_UNREADABLE
             + '|' + MARKER_STATUS_FAILED + ')'
         const markerRe = new RegExp('(\\r?\\n)?' + escapeRegExp(MARKER_PREFIX)
             + '(.+?)（(' + statusGroup + '[^）]*)）(\\r?\\n)?', 'g')
+        const imageRe = /(\r?\n)?图片源文件：\s*[^\r\n]+(\r?\n)?/g
         const ranges: Array<{ start: number; end: number }> = []
         let m: RegExpExecArray | null
         while ((m = markerRe.exec(text)) !== null) {
+            ranges.push({ start: m.index, end: m.index + m[0].length })
+        }
+        while ((m = imageRe.exec(text)) !== null) {
             ranges.push({ start: m.index, end: m.index + m[0].length })
         }
         if (ranges.length === 0) return
@@ -434,7 +395,7 @@ function installMarkerHiding(ctx: any): void {
     const scanNode = (root: any) => {
         if (root === null || root === undefined || root.nodeType !== 1) return
         if (insideHidden(root)) return
-        if (root.textContent === undefined || root.textContent.indexOf(MARKER_PREFIX) < 0) return
+        if (root.textContent === undefined || (root.textContent.indexOf(MARKER_PREFIX) < 0 && root.textContent.indexOf(IMG_SRC_PREFIX) < 0)) return
         const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null)
         const hits: any[] = []
         for (let n = walker.nextNode(); n !== null; n = walker.nextNode()) {
@@ -446,7 +407,7 @@ function installMarkerHiding(ctx: any): void {
         for (const mutation of mutations) {
             for (const added of mutation.addedNodes) {
                 if (added.nodeType === 3) {
-                    if (added.nodeValue && added.nodeValue.indexOf(MARKER_PREFIX) >= 0) hideMarkerInText(added)
+                    if (added.nodeValue && (added.nodeValue.indexOf(MARKER_PREFIX) >= 0 || added.nodeValue.indexOf(IMG_SRC_PREFIX) >= 0)) hideMarkerInText(added)
                 } else if (added.nodeType === 1) {
                     scanNode(added)
                 }

@@ -13,16 +13,17 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { bootClient, loadCardUtils, el, els, textOf } from './helpers.mjs'
 
-const { omnifileChatDefinition, extractFiles, hasFileCard } = loadCardUtils()
+const { omnifileChatDefinition, extractFilesAll, hasFileCard } = loadCardUtils()
 
 // 用真实 marker 格式构造消息内容（text 块）
 const marker = '解析后保存路径：C:/w/uploads/报告.md（完整内容见上方文件卡片，可点击展开；源文件：C:/w/docs/报告.docx）'
 const badMarker = '解析后保存路径：C:/w/uploads/x.bin（无法按文本读取：二进制内容）'
+const imageMarker = '图片源文件：C:/w/uploads/pic.png'
 const content = (text) => [{ type: 'text', text }]
 
-/* ============ 1. extractFiles ============ */
-test('extractFiles：从消息正文提取文件清单，去 .md、回指源文件', () => {
-    const files = extractFiles(content('正文…\n' + marker + '\n' + badMarker))
+/* ============ 1. extractFilesAll ============ */
+test('extractFilesAll：从消息正文提取文件清单，去 .md、回指源文件', () => {
+    const files = extractFilesAll(content('正文…\n' + marker + '\n' + badMarker))
     assert.equal(files.length, 2, '提取两条文件记录')
     const ok = files[0]
     assert.equal(ok.path, 'C:/w/uploads/报告.md')
@@ -33,16 +34,25 @@ test('extractFiles：从消息正文提取文件清单，去 .md、回指源文�
     assert.equal(fail.name, 'x.bin', '失败条目保留源文件名')
 })
 
-test('extractFiles：无标记 → 空；重复路径去重', () => {
-    assert.equal(extractFiles(content('普通文本')).length, 0, '无标记返回空')
-    const dup = extractFiles(content(marker + '\n' + marker))
-    assert.equal(dup.length, 1, '重复路径去重')
+test('extractFilesAll：图片源引用 → 缩略图条目（image=true，无解析）', () => {
+    const files = extractFilesAll(content(imageMarker))
+    assert.equal(files.length, 1, '提取图片条目')
+    assert.equal(files[0].image, true, '标记为图片')
+    assert.equal(files[0].path, 'C:/w/uploads/pic.png')
+    assert.equal(files[0].sourcePath, 'C:/w/uploads/pic.png')
+    assert.equal(files[0].name, 'pic.png')
+})
+
+test('extractFilesAll：无标记 → 空；重复路径去重', () => {
+    assert.equal(extractFilesAll(content('普通文本')).length, 0, '无标记返回空')
+    assert.equal(extractFilesAll(content(marker + '\n' + marker)).length, 1, '重复路径去重')
 })
 
 /* ============ 2. hasFileCard ============ */
-test('hasFileCard：含成功/失败标记 → true；不含 → false', () => {
+test('hasFileCard：含成功/失败/图片标记 → true；不含 → false', () => {
     assert.equal(hasFileCard(content(marker)), true, '成功标记命中')
     assert.equal(hasFileCard(content(badMarker)), true, '失败标记命中')
+    assert.equal(hasFileCard(content(imageMarker)), true, '图片源引用命中（触发缩略图卡片）')
     assert.equal(hasFileCard(content('普通文本')), false, '无标记未命中')
 })
 

@@ -1,21 +1,15 @@
-fix(五项): 依赖版本对齐 0.1.2-alpha.1；卡片锚点修复（气泡上方）；图片改「模型按需解析」+ dshomnifile 工具
+feat(图片卡片): 图片在气泡上方显示缩略图并可点击灯箱预览；图片源路径从气泡内隐藏
 
-1) 依赖版本：peer/devDependencies 的 @deepseek-ai/dsh-llm / dsh-client-ui-{renderer,
-   conversation,settings} / dsh-client-connection 从 ^0.1.1-rc.2 更新为 ^0.1.2-alpha.1
-   （对齐实际运行环境 0.1.2-alpha.1）；新增 peer @deepseek-ai/dsh-tools ^0.1.2-alpha.1。
+用户反馈：图片走 dshomnifile 已工作，但气泡上方没有图片缩略图/无法预览，且真实路径
+不应显示在气泡内。
 
-2) 卡片位置（问题 5 核心）：用户消息气泡下方/「第 x 次工具调用」展开内显示的根因——渲染层
-   ChatNodeSeat 判定 processMember 用 `anchorSeq ∈ [processStartSeq, answerAnchorSeq)`，
-   而 processStartSeq = turn.start.seq（turn/start 事件 seq，早于 user/message.seq）。
-   原节点 anchor = user/message.seq - 0.5 恰好落入该区间 → 被折叠进 turn-process。
-   修复：buildViewNode 取 location.turn.start.seq 作为 anchor 基准（-0.5），锚到 turn 起始之前，
-   卡片将显示在用户消息气泡上方。
+- controller.serialize 图片 marker 保持「图片源文件：<path>」：上下文保留供模型按需用
+  dshomnifile 工具或内置 read_image；渲染层隐藏该行（installMarkerHiding 扩展匹配）。
+- hasFileCard 扩展：命中「图片源文件：」也触发卡片。
+- extractFiles → extractFilesAll：额外提取图片源引用为 image=true 条目（不解析，无 md）。
+- ImageBlock 精简为「缩略图 + 点击灯箱预览大图」（图片不提前解析 → 无展开/收缩、无本地打开）；
+  ImagePreviewOverlay 移除「本地打开」按钮（用户明确不需要）。
+- 锚点沿用 turn 起始修复：图片卡与文档卡都显示在用户气泡上方。
 
-3/4) 图片改为「不提前解析」：addFiles 中图片 save 后即 status=done（不再 /process、不再生成
-   md/卡片、不占发送等待）；serialize 对图片直接返回「图片源文件：<path>」引用文本。
-   新增 host 工具 dshomnifile：参数 path(必) + question(选) → 校验 uploads 内图片 →
-   调已配置多模态模型（describeImageCached）解析并返回文本；description 明确指引：
-   基座支持图片输入时用内置 read_image，否则用 dshomnifile。
-
-测试：host-boot 改为断言「仅注册 dshomnifile 工具」（含 execute/description）。
-验证：pnpm build + typecheck + 40 条 node:test 全过。
+测试：extractFilesAll 图片条目、hasFileCard 图片命中、卡片图片分支 props 接线。
+验证：pnpm build + typecheck + 41 条 node:test 全过。
