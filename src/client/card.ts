@@ -318,9 +318,16 @@ export function OmnifileFilesCard(props: any): any {
         f && f.path !== undefined && f.path !== null && f.path !== '')
     const [preview, setPreview] = React.useState<any>(null)
     React.useEffect(() => {
-        /* 组件真正被渲染层挂载时上报——区分「事件已生成节点」与「渲染层确实显示」 */
+        /* 组件真正被渲染层挂载时上报——区分「事件已生成节点」与「渲染层确实显示」；
+         * 带 files 信息：count>0 而 UI 不可见 = 布局/样式问题；count=0 = 内容为空问题。 */
         try {
-            if (typeof props.onMount === 'function') props.onMount()
+            if (typeof props.report === 'function') {
+                props.report('info', 'card-mounted', {
+                    count: files.length,
+                    files: files.map((f: any) => f.name && String(f.name).slice(0, 30)),
+                    kind: (node && node.kind) || '?',
+                })
+            }
         } catch { /* ignore */ }
     }, [])
     if (files.length === 0) return null
@@ -450,7 +457,8 @@ export function installChatCard(ctx: any, controller: OmnifileController): void 
                 sessionId: String(sessionId),
                 openPath: (path: string) => controller.openPath(String(sessionId), path),
                 loadParsed: (sid: string, file: any) => controller.loadParsed(String(sid || sessionId), file),
-                onMount: () => controller.report('info', 'card-mounted', { sessionId: String(sessionId) }),
+                report: (level: string, tag: string, detail?: Record<string, any>) =>
+                    controller.report(level as any, tag, { ...(detail || {}), sessionId: String(sessionId) }),
             }),
         }, OmnifileFilesCard)
     })
