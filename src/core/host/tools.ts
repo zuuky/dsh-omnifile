@@ -14,6 +14,7 @@ import { formatFromPath, toMarkdownBytes } from '@firecrawl/anydoc'
 import { messageOf } from '../index.js'
 import { fileKind } from './extensions.js'
 import { describeImageCached } from './vision.js'
+import { appendTelemetry } from './routes.js'
 
 const TOOL_NAME = 'dshomnifile'
 
@@ -99,13 +100,25 @@ export function registerOmnifileTool(ctx: any, getConfig: () => Record<string, a
             render: (_args: any, value: any) => [{ type: 'text', text: String((value && value.text) ?? '') }],
         },
         execute: async (args: any) => {
-            const raw = await resolveUploadFile(String(args?.path ?? ''))
-            const question = typeof args?.question === 'string' && args.question.trim() !== ''
-                ? args.question.trim()
-                : undefined
-            const cfg = getConfig()
-            const text = await parseForTool(ctx, cfg, raw, question)
-            return { text }
+            const started = Date.now()
+            let rawValue: string
+            let kind = 'unknown'
+            try {
+                rawValue = await resolveUploadFile(String(args?.path ?? ''))
+                const question = typeof args?.question === 'string' && args.question.trim() !== ''
+                    ? args.question.trim()
+                    : undefined
+                const cfg = getConfig()
+                kind = fileKind(rawValue)
+                void appendTelemetry('info', 'tool-start', { path: rawValue, kind, question: question ? question.slice(0, 60) : undefined, execMs: Date.now() - started })
+                const text = await parseForTool(ctx, cfg, rawValue, question)
+                void appendTelemetry('info', 'tool-done', { path: rawValue, kind, len: text.length, execMs: Date.now() - started })
+                return { text }
+            } catch (error) {
+                const msg = messageOf(error)
+                void appendTelemetry('warn', 'tool-error', { path: String(args?.path ?? ''), kind, error: msg.slice(0, 200), execMs: Date.now() - started })
+                throw error
+            }
         },
         presentCall: (args: any) => ({
             card: 'generic',

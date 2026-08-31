@@ -317,6 +317,12 @@ export function OmnifileFilesCard(props: any): any {
     const files = ((node && node.data && node.data.files) || []).filter((f: any) =>
         f && f.path !== undefined && f.path !== null && f.path !== '')
     const [preview, setPreview] = React.useState<any>(null)
+    React.useEffect(() => {
+        /* 组件真正被渲染层挂载时上报——区分「事件已生成节点」与「渲染层确实显示」 */
+        try {
+            if (typeof props.onMount === 'function') props.onMount()
+        } catch { /* ignore */ }
+    }, [])
     if (files.length === 0) return null
     return React.createElement('div', { className: 'omnifile-chat-group' },
         files.map((file: any) => {
@@ -444,6 +450,7 @@ export function installChatCard(ctx: any, controller: OmnifileController): void 
                 sessionId: String(sessionId),
                 openPath: (path: string) => controller.openPath(String(sessionId), path),
                 loadParsed: (sid: string, file: any) => controller.loadParsed(String(sid || sessionId), file),
+                onMount: () => controller.report('info', 'card-mounted', { sessionId: String(sessionId) }),
             }),
         }, OmnifileFilesCard)
     })

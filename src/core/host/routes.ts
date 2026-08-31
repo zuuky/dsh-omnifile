@@ -25,10 +25,17 @@ import { enumerateModels } from './models.js'
 
 /** client 遥测落盘路径（绝对可见；插件 logger 不进 DSH 日志文件，故直接写临时 JSONL）。
  *  用全局 process.env（vite lib 构建不会为 node:os 生成 import，避免 os undefined）。 */
-const TELEMETRY_LOG = join(
+export const TELEMETRY_LOG = join(
     (typeof process !== 'undefined' && (process.env.TEMP || process.env.TMP || process.env.TMPDIR)) || '/tmp',
     'dsh-omnifile-client.jsonl',
 )
+
+/** 追加一行遥测 JSONL（client 或 host 侧共用；排障必见）。 */
+export async function appendTelemetry(level: string, message: string, data?: Record<string, any>): Promise<void> {
+    try {
+        await fs.appendFile(TELEMETRY_LOG, JSON.stringify({ time: Date.now(), level, message, data }) + '\n', 'utf8')
+    } catch { /* ignore */ }
+}
 
 /** 解析进行中的取消注册表：token → AbortController。 */
 const cancellations = new Map<string, AbortController>()
