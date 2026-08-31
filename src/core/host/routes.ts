@@ -1,7 +1,8 @@
 /**
- * /api/omnifile/* 路由（最小集）：
+ * /api/omnifile/* 路由：
  *   save    上传文件字节 → <workspace>/uploads/
- *   open    用本地默认程序打开源文件（📂 按钮）
+ *   media   按工作区路径读取图片字节（输入区 chip 缩略图 / 气泡上方图片预览）
+ *   open    用本地默认程序打开源文件（📂/预览按钮）
  *   config  当前生效配置 + 客户端限额
  *   models  DSH 已配置的多模态模型目录（设置页下拉，仅多模态）
  */
@@ -13,7 +14,7 @@ import { BASE64_INFLATE, MAX_SAVE_FALLBACK_BYTES } from './config.js'
 import { fileKind, mimeFor } from './extensions.js'
 import { readJsonBody, writeJson } from './http.js'
 import { logger } from './logger.js'
-import { assertWorkspacePath, sanitizeName, sessionCwd, uploadsDir } from './paths.js'
+import { sanitizeName, sessionCwd, uploadsDir, workspaceResolve } from './paths.js'
 import { enumerateModels } from './models.js'
 
 /** 用系统默认程序在本地打开路径。 */
@@ -77,6 +78,28 @@ export function registerRoutes(ctx: any, getConfig: () => Record<string, any>): 
         },
     }), 'dsh-omnifile.save')
 
+/* ── 图片字节读取（输入区 chip 缩略图 / 气泡上方图片预览） ── */
+    ctx.effect(() => webServer.register({
+        kind: 'exact',
+        path: '/api/omnifile/media',
+        handler: async (req: any, res: any) => {
+            try {
+                const url = new URL(String(req?.url ?? '/'), 'http://localhost')
+                const sessionId = url.searchParams.get('sessionId') || ''
+                const cwd = await sessionCwd(ctx, sessionId)
+                const target = workspaceResolve(cwd, url.searchParams.get('path'))
+                const mime = mimeFor(target)
+                const bytes = await fs.readFile(target)
+                res.statusCode = 200
+                res.setHeader('content-type', mime)
+                res.setHeader('cache-control', 'private, max-age=3600')
+                return res.end(bytes)
+            } catch (error) {
+                return writeJson(res, 404, { ok: false, error: '图片读取失败：' + messageOf(error) })
+            }
+        },
+    }), 'dsh-omnifile.media')
+
     /* ── 本地打开源文件 ── */
     ctx.effect(() => webServer.register({
         kind: 'exact',
@@ -86,7 +109,7 @@ export function registerRoutes(ctx: any, getConfig: () => Record<string, any>): 
                 const body = await readJsonBody(req)
                 const sessionId = typeof body.sessionId === 'string' ? body.sessionId : ''
                 const cwd = await sessionCwd(ctx, sessionId)
-                const target = assertWorkspacePath(cwd, body.path)
+                const target = workspaceResolve(cwd, body.path)
                 const result = await openLocally(target)
                 return writeJson(res, result.ok ? 200 : 500, { ok: result.ok, error: result.error })
             } catch (error) {

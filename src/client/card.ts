@@ -1,20 +1,24 @@
 /**
- * 聊天文件卡片：用户消息气泡正上方一行一个文件，点击文件名用本地程序打开该文件便于查看。
- * 基于官方 `conversation.chat.node`（keyed slot）+ `uiConversation.events.register` 双路接入。
+ * 聊天文件卡片：用户消息气泡正上方一行一个文件——图片显示原图缩略图（点击预览），
+ * 其他文件显示文件行（点击用本地程序打开）。基于官方 conversation.chat.node（keyed slot）
+ * + uiConversation.events.register 双路接入。
  */
 import * as React from 'react'
 import { SOURCE_REF } from '../core/index.js'
-import { basenameOf, escapeRegExp, iconFor, textOf } from '../core/client/util.js'
+import { basenameOf, escapeRegExp, iconFor, isImagePath, textOf } from '../core/client/util.js'
 import { OmnifileController } from './controller.js'
 import { logger } from '../core/client/logger.js'
 
 const LBL_OPEN_SOURCE = '本地预览'
 
 /* ═══════════════════════════════════════════════════════════════════
- * 文件引用解析（「文件：<绝对路径>」，与 controller.serialize 同形）
+ * 文件引用解析：「文件：<路径>」（本插件序列化）+「@<路径>」图片提及（DSH @ 文件选择器）
  * ═══════════════════════════════════════════════════════════════════ */
 
 const IMG_SRC_RE = new RegExp(escapeRegExp(SOURCE_REF) + '\\s*([^\\r\\n]+)', 'g')
+
+/** @ 提及 token（@path/file.png 或 @"dir/a b.png"）；仅取图片后缀。 */
+const AT_IMG_RE = /@("[^"\n]+"|[^\s"@]+)/g
 
 interface ParsedFile {
     name: string
@@ -23,12 +27,21 @@ interface ParsedFile {
     image: boolean
 }
 
-/** 发送的追加型 user/message 是否含文件引用（据此生成文件卡片）。 */
+/** 发送的追加型 user/message 是否含文件（「文件：」引用或 @ 图片提及）。 */
 export function hasFileCard(content: any): boolean {
-    return textOf(content).indexOf(SOURCE_REF) >= 0
+    const text = textOf(content)
+    if (text.indexOf(SOURCE_REF) >= 0) return true
+    AT_IMG_RE.lastIndex = 0
+    let m: RegExpExecArray | null
+    while ((m = AT_IMG_RE.exec(text)) !== null) {
+        const token = String(m[1] || '')
+        const path = token.startsWith('"') && token.endsWith('"') ? token.slice(1, -1) : token
+        if (isImagePath(path)) return true
+    }
+    return false
 }
 
-/** 从消息正文提取展示用文件清单（每条「文件：」引用一个文件）。 */
+/** 从消息正文提取展示用文件清单（「文件：」引用 + @ 图片提及；重复去重）。 */
 export function extractFilesAll(content: any): ParsedFile[] {
     const files: ParsedFile[] = []
     const text = textOf(content)
@@ -39,12 +52,23 @@ export function extractFilesAll(content: any): ParsedFile[] {
         const path = String(m[1] || '').trim()
         if (path === '' || seen.has(path)) continue
         seen.add(path)
-        const image = /\.(png|jpe?g|gif|webp|bmp|svg|avif|tiff?)$/i.test(path)
-        files.push({ name: basenameOf(path) || '文件', path, sourcePath: path, image })
+        files.push({ name: basenameOf(path) || '文件', path, sourcePath: path, image: isImagePath(path) })
+    }
+    AT_IMG_RE.lastIndex = 0
+    while ((m = AT_IMG_RE.exec(text)) !== null) {
+        const token = String(m[1] || '').trim()
+        const path = token.startsWith('"') && token.endsWith('"') ? token.slice(1, -1) : token
+        if (path === '' || seen.has(path) || !isImagePath(path)) continue
+        seen.add(path)
+        files.push({ name: basenameOf(path) || '文件', path, sourcePath: path, image: true })
     }
     return files
 }
 
+/** 图片预览 URL（宿主按会话 cwd 解析，支持相对路径）。 */
+function mediaUrl(sessionId: string, path: string): string {
+    return '/api/omnifile/media?sessionId=' + encodeURIComponent(String(sessionId || '')) + '&path=' + encodeURIComponent(String(path))
+}
 /** 伪造 chatNode 节点构造（与官方 chatNode 同形）。 */
 export function chatNode(context: any, anchorSeq: number, data: any): any {
     return {
@@ -91,7 +115,6 @@ export function omnifileChatDefinition(): any {
         update: (context: any) => context.state,
         buildViewNode: (context: any) => {
             if (context.state === undefined || context.state === null) return null
-            /* 锚点必须落在「turn 起始」之前，否则渲染层把非官方 kind 节点折叠进工具调用展开区。 */
             let anchorBase = context.state.seq
             const location = (context.start && context.start.location)
                 || (context.matches && context.matches[0] && context.matches[0].location)
@@ -108,31 +131,74 @@ export function omnifileChatDefinition(): any {
  * 卡片组件
  * ═══════════════════════════════════════════════════════════════════ */
 
-/** 聊天文件卡片：一条消息的所有文件，一行一个，点击用本地程序打开。 */
+/** 图片大图预览（点击遮罩关闭；「本地打开」用系统程序查看原文件）。 */
+export function OmnifileImageLightbox(props: any): any {
+    const file = props.file
+    const src = mediaUrl(props.sessionId, file.sourcePath || file.path)
+    return React.createElement('div', {
+        className: 'omnifile-lightbox',
+        onClick: (e: any) => { if (e.target === e.currentTarget) props.onClose() },
+    },
+        React.createElement('div', { className: 'omnifile-lightbox-inner' },
+            React.createElement('div', { className: 'omnifile-lightbox-head' },
+                React.createElement('span', { className: 'omnifile-lightbox-name' }, file.name || ''),
+                React.createElement('div', { className: 'omnifile-lightbox-actions' },
+                    React.createElement('button', { type: 'button', className: 'omnifile-lightbox-openbtn', title: LBL_OPEN_SOURCE, onClick: () => { if (typeof props.openPath === 'function') props.openPath(file.sourcePath || file.path) } }, '本地打开'),
+                    React.createElement('button', { type: 'button', className: 'omnifile-lightbox-close', 'aria-label': '关闭预览', onClick: () => props.onClose() }, '×'),
+                ),
+            ),
+            React.createElement('div', { className: 'omnifile-lightbox-body' },
+                React.createElement('img', { className: 'omnifile-lightbox-img', src, alt: file.name }),
+            ),
+        ),
+    )
+}
+/** 聊天文件卡片：一行一个文件——图片显示原图缩略图（点击预览），其他为文件行（点击本地打开）。 */
 export function OmnifileFilesCard(props: any): any {
     const node = props.node
+    const sessionId = props.sessionId
     const files = ((node && node.data && node.data.files) || []).filter((f: any) =>
         f && f.path !== undefined && f.path !== null && f.path !== '')
     if (files.length === 0) return null
-    const open = (file: any) => {
-        if (typeof props.openPath === 'function') props.openPath(file.sourcePath || file.path)
-    }
-    return React.createElement('div', { className: 'omnifile-chat-group' },
-        files.map((file: any) => React.createElement('div', { key: file.path, className: 'omnifile-chat-files' },
-            React.createElement('button', {
-                type: 'button',
-                className: 'omnifile-chat-card',
-                title: (file.sourcePath || file.path) + '（' + LBL_OPEN_SOURCE + '）',
-                onClick: () => open(file),
-            },
-                React.createElement('span', { className: 'omnifile-chip-icon' }, iconFor(file.image ? 'image' : 'other', file.name)),
-                React.createElement('span', { className: 'omnifile-chat-name' }, file.name),
+    const [lightbox, setLightbox] = React.useState(-1)
+    const openPath = (path: string) => { if (typeof props.openPath === 'function') props.openPath(path) }
+    const group = React.createElement('div', { className: 'omnifile-chat-group' },
+        files.map((file: any, index: number) =>
+            React.createElement('div', { key: file.path, className: 'omnifile-chat-files' },
+                file.image
+                    ? React.createElement('button', {
+                        type: 'button',
+                        className: 'omnifile-chat-image',
+                        title: (file.sourcePath || file.path) + '（点击预览）',
+                        onClick: () => setLightbox(index),
+                    },
+                        React.createElement('img', {
+                            className: 'omnifile-chat-image-thumb',
+                            src: mediaUrl(sessionId, file.sourcePath || file.path),
+                            alt: file.name,
+                            loading: 'lazy',
+                        }),
+                        React.createElement('span', { className: 'omnifile-chat-image-name' }, file.name),
+                    )
+                    : React.createElement('button', {
+                        type: 'button',
+                        className: 'omnifile-chat-card',
+                        title: (file.sourcePath || file.path) + '（' + LBL_OPEN_SOURCE + '）',
+                        onClick: () => openPath(file.sourcePath || file.path),
+                    },
+                        React.createElement('span', { className: 'omnifile-chip-icon' }, iconFor('other', file.name)),
+                        React.createElement('span', { className: 'omnifile-chat-name' }, file.name),
+                    ),
             ),
-        )),
+        ),
     )
+    const preview = lightbox >= 0 && files[lightbox] !== undefined
+        ? React.createElement(OmnifileImageLightbox, { file: files[lightbox], sessionId, onClose: () => setLightbox(-1), openPath })
+        : null
+    return React.createElement(React.Fragment, null, group, preview)
 }
 
-/** 用户气泡里「文件：」引用段隐藏（保留在 content 供模型 dshomnifile 工具识别，视觉上由卡片展示）。 */
+/** 用户气泡里「文件：」引用段与 @ 图片提及隐藏（保留在 content 供模型处理，视觉由卡片/预览展示）。 */
 function installMarkerHiding(ctx: any): void {
     if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return
     const insideHidden = (node: any): boolean => {
@@ -143,16 +209,24 @@ function installMarkerHiding(ctx: any): void {
         }
         return false
     }
+    const collectRanges = (text: string): Array<{ start: number; end: number }> => {
+        const ranges: Array<{ start: number; end: number }> = []
+        const srcRe = new RegExp('(\\r?\\n)?' + escapeRegExp(SOURCE_REF) + '\\s*[^\\r\\n]+(\\r?\\n)?', 'g')
+        let m: RegExpExecArray | null
+        while ((m = srcRe.exec(text)) !== null) ranges.push({ start: m.index, end: m.index + m[0].length })
+        AT_IMG_RE.lastIndex = 0
+        while ((m = AT_IMG_RE.exec(text)) !== null) {
+            const token = String(m[1] || '')
+            const path = token.startsWith('"') && token.endsWith('"') ? token.slice(1, -1) : token
+            if (isImagePath(path)) ranges.push({ start: m.index, end: m.index + m[0].length })
+        }
+        return ranges
+    }
     const hideIn = (textNode: any): void => {
         if (textNode.parentNode === null || insideHidden(textNode)) return
         const text = String(textNode.nodeValue || '')
-        if (text.indexOf(SOURCE_REF) < 0) return
-        const re = new RegExp('(\\r?\\n)?' + escapeRegExp(SOURCE_REF) + '\\s*[^\\r\\n]+(\\r?\\n)?', 'g')
-        const ranges: Array<{ start: number; end: number }> = []
-        let m: RegExpExecArray | null
-        while ((m = re.exec(text)) !== null) {
-            ranges.push({ start: m.index, end: m.index + m[0].length })
-        }
+        if (text.indexOf(SOURCE_REF) < 0 && text.indexOf('@') < 0) return
+        const ranges = collectRanges(text)
         if (ranges.length === 0) return
         const parent = textNode.parentNode
         if (parent === null) return
@@ -172,11 +246,11 @@ function installMarkerHiding(ctx: any): void {
     }
     const scanNode = (root: any) => {
         if (root === null || root === undefined || root.nodeType !== 1 || insideHidden(root)) return
-        if (root.textContent === undefined || root.textContent.indexOf(SOURCE_REF) < 0) return
+        if (root.textContent === undefined || (root.textContent.indexOf(SOURCE_REF) < 0 && root.textContent.indexOf('@') < 0)) return
         const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null)
         const hits: any[] = []
         for (let n = walker.nextNode(); n !== null; n = walker.nextNode()) {
-            if (n.nodeValue && n.nodeValue.indexOf(SOURCE_REF) >= 0) hits.push(n)
+            if (n.nodeValue && (n.nodeValue.indexOf(SOURCE_REF) >= 0 || n.nodeValue.indexOf('@') >= 0)) hits.push(n)
         }
         for (const node of hits) hideIn(node)
     }
@@ -184,7 +258,7 @@ function installMarkerHiding(ctx: any): void {
         for (const mutation of mutations) {
             for (const added of mutation.addedNodes) {
                 if (added.nodeType === 3) {
-                    if (added.nodeValue && added.nodeValue.indexOf(SOURCE_REF) >= 0) hideIn(added)
+                    if (added.nodeValue && (added.nodeValue.indexOf(SOURCE_REF) >= 0 || added.nodeValue.indexOf('@') >= 0)) hideIn(added)
                 } else if (added.nodeType === 1) {
                     scanNode(added)
                 }
@@ -211,7 +285,6 @@ export function installChatCard(ctx: any, controller: OmnifileController): void 
         }, OmnifileFilesCard)
     })
 
-    /* 与官方 goal 插件同款：直接经 ctx.uiConversation.events 注册会话事件定义。 */
     const events = ctx && ctx.uiConversation && ctx.uiConversation.events
     if (events && typeof events.register === 'function') {
         try {

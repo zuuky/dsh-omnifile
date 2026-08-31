@@ -35,6 +35,20 @@ test('extractFilesAll：无标记 → 空；重复路径去重', () => {
     assert.equal(extractFilesAll(content(marker + '\n' + marker)).length, 1, '重复路径去重')
 })
 
+test('extractFilesAll：@ 图片提及（DSH @ 文件选择器）同样提取为图片条目', () => {
+    const files = extractFilesAll(content('看图 @pics/a.png 和 @"dir/b c.jpg"'))
+    assert.equal(files.length, 2, '提取两条 @ 图片')
+    assert.equal(files[0].path, 'pics/a.png')
+    assert.equal(files[0].image, true, '@ 图片标记为图片')
+    assert.equal(files[1].path, 'dir/b c.jpg', '带引号的 @ 路径去引号')
+    assert.equal(extractFilesAll(content('@notes/readme.md')).length, 0, '@ 非图片不提取')
+})
+
+test('hasFileCard：@ 图片提及 → true', () => {
+    assert.equal(hasFileCard(content('看图 @pics/a.png')), true, '@ 图片命中')
+    assert.equal(hasFileCard(content('@notes/readme.md')), false, '@ 非图片不命中')
+})
+
 /* ============ 2. hasFileCard ============ */
 test('hasFileCard：含「文件：」引用 → true；不含 → false', () => {
     assert.equal(hasFileCard(content(marker)), true, '文件引用命中')
@@ -73,7 +87,7 @@ test('omnifileChatDefinition：非 append / 无文件引用 / 非 user 事件 �
 })
 
 /* ============ 4. 卡片渲染（bootClient） ============ */
-test('卡片渲染：一行一个文件，点击文件行调用 openPath 本地打开', () => {
+test('卡片渲染：一行一个文件（图片走缩略图行，其他走文件行），点击文件行本地打开', () => {
     const b = bootClient()
     b.elements.length = 0
     let opened = null
@@ -83,14 +97,14 @@ test('卡片渲染：一行一个文件，点击文件行调用 openPath 本地�
             { path: 'C:/w/uploads/p.png', name: 'p.png', sourcePath: 'C:/w/uploads/p.png', image: true },
         ] } },
         sessionId: 's1',
-        openPath: (p) => { opened = p },
+        openPath: (pa) => { opened = pa },
     })
     assert.equal(els(b.elements, 'omnifile-chat-group').length, 1, '分组渲染')
     assert.equal(els(b.elements, 'omnifile-chat-files').length, 2, '一行一个文件')
-    const names = els(b.elements, 'omnifile-chat-name').map((e) => textOf(e))
-    assert.deepEqual(names, ['a.docx', 'p.png'], '两个文件名')
+    assert.equal(textOf(els(b.elements, 'omnifile-chat-name')[0]), 'a.docx', '文件行文件名')
+    assert.ok(el(b.elements, 'omnifile-chat-card'), '文件行可点击本地打开')
+    assert.equal(textOf(els(b.elements, 'omnifile-chat-image-name')[0]), 'p.png', '图片行文件名')
     const card = el(b.elements, 'omnifile-chat-card')
-    assert.ok(card, '可点击打开的文件行')
     card.props.onClick()
     assert.equal(opened, 'C:/w/uploads/a.docx', '点击文件行调用 openPath 本地打开')
 })
@@ -104,4 +118,42 @@ test('卡片渲染：无文件 → 不渲染', () => {
         openPath: () => {},
     })
     assert.equal(els(b.elements, 'omnifile-chat-group').length, 0, '无文件不渲染')
+})
+
+test('卡片渲染：图片显示缩略图点击预览（lightbox），可本地打开', () => {
+    const b = bootClient()
+    let opened = null
+    const props = {
+        node: { data: { files: [{ path: 'C:/w/uploads/p.png', name: 'p.png', sourcePath: 'C:/w/uploads/p.png', image: true }] } },
+        sessionId: 's1',
+        openPath: (pa) => { opened = pa },
+    }
+
+    /* 点击图片缩略图 → 父卡片渲染出 lightbox 组件描述 */
+    b.elements.length = 0
+    b.renderComp(b.chat, props)
+    const imageBtn = el(b.elements, 'omnifile-chat-image')
+    assert.ok(imageBtn, '图片渲染为可点击缩略图按钮')
+    assert.equal(textOf(els(b.elements, 'omnifile-chat-image-name')[0]), 'p.png')
+    imageBtn.props.onClick()
+    b.elements.length = 0
+    b.renderComp(b.chat, props)
+    const lightboxDesc = b.elements.find((e) => e.type && e.type.name === 'OmnifileImageLightbox')
+    assert.ok(lightboxDesc, '点击后渲染 Lightbox 组件')
+
+    /* 渲染 lightbox 组件本体：大图 /media + 本地打开 */
+    b.elements.length = 0
+    b.renderComp(lightboxDesc.type, lightboxDesc.props)
+    assert.ok(el(b.elements, 'omnifile-lightbox'), 'lightbox 壳渲染')
+    const img = els(b.elements, 'omnifile-lightbox-img')[0]
+    assert.ok(img && img.props && String(img.props.src).startsWith('/api/omnifile/media?'), '大图走 /media')
+    const openBtn = el(b.elements, 'omnifile-lightbox-openbtn')
+    openBtn.props.onClick()
+    assert.equal(opened, 'C:/w/uploads/p.png', '预览内「本地打开」打开源文件')
+
+    /* 关闭 → 重新渲染父卡片不再出现 lightbox 描述 */
+    el(b.elements, 'omnifile-lightbox-close').props.onClick()
+    b.elements.length = 0
+    b.renderComp(b.chat, props)
+    assert.ok(b.elements.find((e) => e.type && e.type.name === 'OmnifileImageLightbox') === undefined, '关闭后不再渲染 lightbox')
 })

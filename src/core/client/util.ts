@@ -73,6 +73,11 @@ function basenameOf(path: string): string {
     return String(path || '').split(/[\\/]/).pop() || ''
 }
 
+/** 是否图片路径（按扩展名判断）。 */
+function isImagePath(path: string): boolean {
+    return /\.(png|jpe?g|gif|webp|bmp|svg|avif|tiff?)$/i.test(String(path || ''))
+}
+
 /** RegExp 转义（用于把 common 常量安全拼进正则；避免 $& / 隐患，逐字符处理）。 */
 function escapeRegExp(text: string): string {
     const special = '\\^$.*+?()[]{}|'
@@ -97,4 +102,4 @@ function setPath(obj: any, segs: string[], val: any): any {
     return obj
 }
 
-export { id, messageOf, useStore, iconFor, collectFiles, textOf, basenameOf, escapeRegExp, setPath }
+export { id, messageOf, useStore, iconFor, collectFiles, textOf, basenameOf, isImagePath, escapeRegExp, setPath }

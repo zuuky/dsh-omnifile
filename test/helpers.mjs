@@ -46,10 +46,11 @@ function bootClient(overrides = {}) {
     const clearInterval = (id) => { timers.delete(id) }
     const react = {
         createElement: (type, props, ...kids) => { const el = { type, props, kids }; elements.push(el); return el },
-        useState: (init) => { const key = (currentComp || 'x') + '|' + (hookIdx++); if (!stateBoxes[key]) stateBoxes[key] = { val: init }; const box = stateBoxes[key]; return [box.val, (v) => { box.val = typeof v === 'function' ? v(box.val) : v }] },
+        useState: (init) => { const key = (currentComp || 'x') + '|' + (hookIdx++); if (!stateBoxes[key]) stateBoxes[key] = { val: init }; const box = stateBoxes[key];  return [box.val, (v) => { box.val = typeof v === 'function' ? v(box.val) : v;  }] },
         useRef: (init) => ({ current: init }),
         useSyncExternalStore: (sub, read) => read(),
         useEffect: () => {},
+        Fragment: (props) => props.children,
     }
     globalThis.window = globalThis
     window.__ModuleLoader__ = {
@@ -185,6 +186,8 @@ function loadCardUtils() {
         'function omnifileChatDefinition', 'function chatNode', 'function isAppendSurfaceEvent']
     let scope = '(function(SOURCE_REF){'
     scope += '\nconst IMG_SRC_RE = new RegExp(SOURCE_REF + "\\s*([^\\r\\n]+)", "g");'
+    scope += '\nconst AT_IMG_RE = /@("[^"\\n]+"|[^\\s"@]+)/g;'
+    scope += '\nconst isImagePath = function (p) { return /\.(png|jpe?g|gif|webp|bmp|svg|avif|tiff?)$/i.test(String(p || "")); };'
     scope += '\nconst SURFACE_EVENT_TYPES = new Set(["user/message","assistant/message","tool/result"]);'
     scope += '\nconst textOf = function (content) { return Array.isArray(content) ? content.filter(function (b) { return b && b.type === "text"; }).map(function (b) { return String(b.text || ""); }).join("\\n") : ""; };'
     scope += '\nconst basenameOf = function (p) { return String(p || "").split(/[\\\\/]/).pop() || ""; };'

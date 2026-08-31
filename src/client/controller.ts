@@ -5,7 +5,7 @@
  * 不提前解析、不锁定/干预发送——模型按需调用 dshomnifile 工具解析。
  */
 import { SOURCE, SOURCE_REF } from '../core/index.js'
-import { id, messageOf } from '../core/client/util.js'
+import { id, isImagePath, messageOf } from '../core/client/util.js'
 import { logger, setLogLevel } from '../core/client/logger.js'
 
 /** 与 shell 一致的 UI 限额缺省值（启动时由 /api/omnifile/config 覆盖）。 */
@@ -53,6 +53,13 @@ interface OmnifileRecord {
     size: number
     status: 'ready' | 'error'
     error?: string
+    /** 本地选择的图片即时缩略图（data URL）；@ 选择的工作区图片无此字段。 */
+    dataUrl?: string
+}
+
+/** 图片缩略图/预览 URL（工作区路径可相对，宿主按会话 cwd 解析）。 */
+function mediaUrl(sessionId: string, path: string): string {
+    return '/api/omnifile/media?sessionId=' + encodeURIComponent(String(sessionId || '')) + '&path=' + encodeURIComponent(String(path))
 }
 
 class OmnifileController {
@@ -142,7 +149,7 @@ class OmnifileController {
         } catch { /* ignore */ }
     }
 
-    async saveOne(sessionId: string, file: File): Promise<{ ok: boolean; error?: string; path?: string; kind?: string; size?: number }> {
+    async saveOne(sessionId: string, file: File): Promise<{ ok: boolean; error?: string; path?: string; kind?: string; size?: number; dataUrl?: string }> {
         const cap = this.limits.maxFileBytes || DEFAULT_LIMITS.maxFileBytes
         if (file.size > cap) return { ok: false, error: '「' + file.name + '」超过 ' + Math.round(cap / 1024 / 1024) + 'MB，已跳过' }
         const dataUrl = await new Promise<string>((resolveRead, rejectRead) => {
@@ -160,7 +167,7 @@ class OmnifileController {
         })
         const json = await response.json().catch(() => ({}))
         if (json && json.ok === true) {
-            return { ok: true, path: json.path, kind: json.kind, size: json.size }
+            return { ok: true, path: json.path, kind: json.kind, size: json.size, dataUrl }
         }
         logger.warn('save failed', { name: file.name, error: (json && json.error) || ('HTTP ' + response.status) })
         return { ok: false, error: (json && json.error) || ('上传失败（HTTP ' + response.status + '）') }
@@ -192,6 +199,7 @@ class OmnifileController {
             kind: saved.kind || 'other',
             size: saved.size || file.size,
             status: 'ready',
+            dataUrl: saved.dataUrl,
         }
         this.records.set(ref, record)
         const span = this.frontInsertSpan(input)
@@ -208,6 +216,33 @@ class OmnifileController {
         }
         this.changed()
         return ref
+    }
+
+    /** 记录一个已在会话工作区的文件（@ 菜单选择，无需再上传）；返回引用 ref。 */
+    addWorkspaceFile(path: string, name: string, size?: number): string {
+        const ref = id()
+        const record: OmnifileRecord = {
+            ref,
+            sessionId: '',
+            name: name || (String(path || '').split(/[\\/]/).pop() || '文件'),
+            path,
+            kind: isImagePath(path) ? 'image' : String(path || '').toLowerCase().split('.').pop() === 'md' ? 'text' : 'doc',
+            size: Number(size) || 0,
+            status: 'ready',
+        }
+        this.records.set(ref, record)
+        this.changed()
+        return ref
+    }
+
+    /** 图片预览 URL（chip 缩略图）；@ 选择的工作区图片无 dataUrl，按宿主会话 cwd 读取。 */
+    mediaUrlOf(record: OmnifileRecord, sessionId?: string): string | undefined {
+        if (record.kind !== 'image') return undefined
+        if (record.dataUrl !== undefined && record.dataUrl !== '') return record.dataUrl
+        if (typeof record.path === 'string' && record.path !== '') {
+            return mediaUrl(String(sessionId || record.sessionId || ''), record.path)
+        }
+        return undefined
     }
 
     async addFiles(sessionId: string, files: File[]): Promise<void> {

@@ -4,7 +4,7 @@
  */
 import * as React from 'react'
 import { SOURCE } from '../core/index.js'
-import { useStore, iconFor, collectFiles } from '../core/client/util.js'
+import { basenameOf, collectFiles, iconFor, isImagePath, useStore } from '../core/client/util.js'
 import { logger } from '../core/client/logger.js'
 import { OmnifileController } from './controller.js'
 
@@ -22,10 +22,11 @@ function OmnifileDock(props: any): any {
         occurrences.map((occurrence: any) => {
             const record = controller.records.get(occurrence.ref)
             if (record === undefined) return null
-            const detail = '已就绪（发送后由模型解析）'
+            const preview = record.kind === 'image' ? controller.mediaUrlOf(record, props.sessionId) : undefined
+            /* 图片 chip：缩略图预览；其他文件：图标+文件名。 */
             return React.createElement('div', {
                     key: occurrence.occurrenceId,
-                    className: 'omnifile-chip',
+                    className: record.kind === 'image' ? 'omnifile-chip omnifile-chip-image' : 'omnifile-chip',
                     'data-status': record.status,
                     'data-clickable': locked ? 'false' : 'true',
                     title: (record.error || record.path || '') + LBL_OPEN,
@@ -35,9 +36,10 @@ function OmnifileDock(props: any): any {
                         if (typeof props.openPath === 'function' && record.path) props.openPath(record.path)
                     },
                 },
-                React.createElement('span', { className: 'omnifile-chip-icon' }, iconFor(record.kind, record.name)),
+                preview !== undefined
+                    ? React.createElement('img', { className: 'omnifile-chip-thumb', src: preview, alt: record.name || '', loading: 'lazy' })
+                    : React.createElement('span', { className: 'omnifile-chip-icon' }, iconFor(record.kind, record.name)),
                 React.createElement('span', { className: 'omnifile-chip-name' }, record.name),
-                React.createElement('span', { className: 'omnifile-chip-detail' }, detail),
                 React.createElement('button', {
                     type: 'button',
                     className: 'omnifile-chip-remove',
@@ -123,8 +125,12 @@ function installPasteAndDrag(ctx: any, controller: OmnifileController): void {
     const onPaste = (e: any) => {
         const files = collectFiles(e.clipboardData)
         if (files.length === 0) return
+        /* 可编辑目标（输入区/任何编辑器）粘贴文件都接管：阻止 DSH 原生把图片当附件
+         * 塞进会话（当前模型非多模态会报“不支持图片”），统一走「上传→chip→文件引用」。 */
         const target: any = e.target
-        if (!(target && target.tagName === 'TEXTAREA') || !(target.closest && target.closest('[data-composer-card]'))) return
+        const editable = target && (target.tagName === 'TEXTAREA' || target.tagName === 'INPUT'
+            || target.isContentEditable === true)
+        if (!editable) return
         e.preventDefault(); e.stopPropagation()
         if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation()
         const sessionId = controller.currentSessionId()
@@ -148,9 +154,9 @@ function installPasteAndDrag(ctx: any, controller: OmnifileController): void {
     }, 'dsh-omnifile: paste & drop capture')
 }
 
-/** 给本插件上传 chip（source 文件）注册 inputTriggers codec：提交期官方 sinkSerialized
- *  对每个 occurrence await inputTriggers.serializeReference(source, ref, signal) →
- *  调 codec.serialize（→ controller.serialize），返回「文件：<路径>」引用（不提前解析）。 */
+/** 注册 @-文件源（trigger '@' + 名称「文件」）：候选列出会话工作区文件，
+ *  选中后走与上传一致的「记录 → chip → 序列化为「文件：<路径>」引用」流程；
+ *  官方 codec 对每个 occurrence await serializeReference(source, ref) → codec.serialize。 */
 function registerFileCodec(ctx: any, controller: OmnifileController): void {
     const triggers = ctx.get('inputTriggers')
     if (triggers === undefined || typeof triggers.registerSource !== 'function') {
@@ -161,8 +167,36 @@ function registerFileCodec(ctx: any, controller: OmnifileController): void {
         return triggers.registerSource({
             trigger: '@',
             name: SOURCE,
-            order: 1000,
-            candidates: () => Promise.resolve([]),
+            order: 10,
+            candidates: async (session: any, req: any) => {
+                /* 复用 DSH 官方工作区文件索引（remote.fileReferences），只列文件（不递归目录）。 */
+                const fileRefs = ctx.remote && ctx.remote.fileReferences
+                if (fileRefs === undefined || typeof fileRefs.list !== 'function') return []
+                const result = await fileRefs.list(session.sessionId, req.query, req.signal)
+                    .then((r: any) => (r && r.ok === true && Array.isArray(r.value) ? r.value : []), () => [])
+                if (req.signal !== undefined && req.signal.aborted === true) return []
+                return result
+                    .filter((c: any) => c && c.kind === 'file' && typeof c.path === 'string')
+                    .map((c: any) => {
+                        const name = basenameOf(c.path) || '文件'
+                        const slash = String(c.path).lastIndexOf('/')
+                        const parent = slash < 0 ? '' : String(c.path).slice(0, slash)
+                        return {
+                            name,
+                            ...(parent !== '' ? { description: parent } : {}),
+                            icon: isImagePath(c.path) ? 'file-image' : 'file',
+                            section: '文件',
+                            value: JSON.stringify({ kind: 'file', path: c.path, name, size: Number(c.size) || 0 }),
+                        }
+                    })
+            },
+            onPick: (req: any) => {
+                let parsed: any
+                try { parsed = JSON.parse(String(req.candidate?.value || '')) } catch { parsed = undefined }
+                if (parsed === undefined || parsed.kind !== 'file' || typeof parsed.path !== 'string') return undefined
+                const ref = controller.addWorkspaceFile(parsed.path, parsed.name || '文件', parsed.size)
+                return { insert: { source: SOURCE, ref, label: (parsed.name || '文件').slice(0, 30), appearance: 'file', clipboardText: '[' + SOURCE + ': ' + (parsed.name || '') + ']' } }
+            },
             codec: {
                 clipboardText: (ref: string) => {
                     const record = controller.records.get(ref)
@@ -171,7 +205,7 @@ function registerFileCodec(ctx: any, controller: OmnifileController): void {
                 serialize: (ref: string, _signal?: AbortSignal) => controller.serialize(ref),
             },
         })
-    }, 'dsh-omnifile: file reference codec')
+    }, 'dsh-omnifile: @ file source')
 }
 
 /** 安装文件接入能力（样式/码编/拖拽/槽位）。 */

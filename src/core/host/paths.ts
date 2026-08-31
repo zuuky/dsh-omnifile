@@ -35,6 +35,12 @@ function assertWorkspacePath(cwd: string, rawPath: unknown): string {
     return target
 }
 
+/** 把相对/绝对路径按会话 cwd 归一为工作区绝对路径（@ 提及/文件引用中的相对路径在此解析）。 */
+function workspaceResolve(cwd: string, rawPath: unknown): string {
+    if (typeof rawPath !== 'string' || rawPath === '') throw new Error('缺少文件路径')
+    return assertWorkspacePath(cwd, resolve(cwd, rawPath))
+}
+
 /** 文件名清洗（与 /api/omnifile/save 落盘名一致）。 */
 function sanitizeName(name: string): string {
     const base = String(name || '').split(/[\\/]/).pop() || ''
@@ -84,4 +90,4 @@ async function writeParsedMarkdown(cwd: string, sourcePath: string, markdown: st
         return undefined
     }
 }
-export { uploadsDir, uploadsImagesDir, sessionCwd, assertWorkspacePath, sanitizeName, resolveToolPath, parsedMarkdownPath, writeParsedMarkdown }
+export { uploadsDir, uploadsImagesDir, sessionCwd, assertWorkspacePath, workspaceResolve, sanitizeName, resolveToolPath, parsedMarkdownPath, writeParsedMarkdown }

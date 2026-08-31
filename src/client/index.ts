@@ -25,6 +25,6 @@ export function apply(ctx: any): void {
     installSettings(ctx)
 }
 
-export const inject = ['slots', 'sessions', 'conversation', 'uiConversation', 'inputTriggers', 'remote']
+export const inject = ['slots', 'sessions', 'conversation', 'uiConversation', 'inputTriggers', 'remote', 'remote.fileReferences']
 
 export { SOURCE, OmnifileController }

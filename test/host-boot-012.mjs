@@ -5,7 +5,7 @@
  * 完整执行 lib/index.js 的 apply()，验证并锁定：
  *   1. apply 不抛错、返回 disposer；
  *   2. settings.register 注册了 omnifile 命名空间；
- *   3. 注册 4 条 /api/omnifile/* 精确路由（save/open/config/models）；
+ *   3. 注册 5 条 /api/omnifile/* 精确路由（save/media/open/config/models）；
  *   4. 恰好注册 1 个 dshomnifile 工具；
  *   5. inject 含 sessions / agents；disposer 可调用且不抛错。
  */
@@ -15,6 +15,7 @@ import { apply, inject } from '../lib/index.js'
 
 const EXPECTED_ROUTE_PATHS = [
     '/api/omnifile/save',
+    '/api/omnifile/media',
     '/api/omnifile/open',
     '/api/omnifile/config',
     '/api/omnifile/models',
@@ -45,7 +46,7 @@ function makeCtx() {
     return { ctx, routes, settingsNs, toolsRegistered }
 }
 
-test('apply：注册 omnifile 命名空间 + 4 条精确路由 + 仅注册 dshomnifile 工具', () => {
+test('apply：注册 omnifile 命名空间 + 5 条精确路由 + 仅注册 dshomnifile 工具', () => {
     const { ctx, routes, settingsNs, toolsRegistered } = makeCtx()
     let dispose
     assert.doesNotThrow(() => { dispose = apply(ctx, {}) }, 'apply 不抛错')
