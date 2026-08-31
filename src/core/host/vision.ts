@@ -1,12 +1,14 @@
 /**
- * 多模态识图：provider 解析、内容哈希缓存、官方 ctx.llm.stream 调用。
+ * 多模态识图：provider 解析（默认当前会话模型）、多模态校验、内容哈希缓存、官方 ctx.llm.stream 调用。
  *
  * 设计（对照 DSH 0.1.2-alpha.1 官方实现）：
  * - 不自己拼 HTTP 请求（官方 deepseek/pi-ai adapter 的图片输入都走
  *   attachments.readImageRequest；直接调用同样会被 adapter 接受）；
  * - 识图 = 把图片字节存入官方附件库（ctx.attachments.saveImages）→ 构造
  *   {type:'image', attachment:ref} 消息 → ctx.llm.stream + BlockAssembler 拼文本；
- * - 同一图片内容（sha256）+ 同一提示词 + 同一 provider/model 复用缓存，不重复调用。
+ * - 未配置 providerRef 时默认使用当前会话选中的模型（若其支持图片）；
+ * - 配置的模型若不支持图片输入则拒绝识图并给出可操作提示；
+ * - 同一图片内容（sha256）+ 同一提示词 + 同一 provider/model 复用缓存。
  */
 import { createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
@@ -32,11 +34,10 @@ async function imageHash(imagePath: string): Promise<string | null> {
     const data = await fs.readFile(imagePath)
     const hash = createHash('sha256').update(data).digest('hex')
     imageHashCache.set(imagePath, { size: stat.size, mtimeMs: stat.mtimeMs, hash })
-    const limit = DESCRIBE_CACHE_LIMIT
-    if (imageHashCache.size > limit * 2) {
+    if (imageHashCache.size > DESCRIBE_CACHE_LIMIT * 2) {
         for (const key of imageHashCache.keys()) {
             imageHashCache.delete(key)
-            if (imageHashCache.size <= limit) break
+            if (imageHashCache.size <= DESCRIBE_CACHE_LIMIT) break
         }
     }
     return hash
@@ -78,7 +79,7 @@ function describeGate<T>(cfg: Record<string, any>, task: () => Promise<T>): Prom
 }
 
 /* ═══════════════════════════════════════════════════════════════════
- * provider / model 解析（providerRef → {provider, model}）
+ * provider / model 解析（providerRef → {provider, model}；缺省用当前会话模型）
  * ═══════════════════════════════════════════════════════════════════ */
 
 /** providerRef → {provider, model}；无法解析返回 null。 */
@@ -89,33 +90,63 @@ export function parseProviderRef(providerRef: string): { provider: string; model
     return { provider: parts[1], model: parts.slice(2).join('/') }
 }
 
-/**
- * 解析「provider 名」= providerRef 的第二段（providerRef 格式 <ns>/<provider>/<model>，
- * 该段本身就是多模态模型所在 provider/adapter 的注册名，是唯一权威来源）。
- *
- * 之前实现用 listConfigurableProviders 目录 find(settingsNs) 取首个 entry 再经
- * settingsPath[1] 反查 route——目录里可能混入同命名空间下的其它内置路由（实测出现
- * amazon-bedrock），find 误命中后 provider 被解析成错误 adapter →
- * `no adapter registered for provider "amazon-bedrock"`（官方 NO_ADAPTER）与
- * 直连查 providers.amazon-bedrock 无 baseURL。直接使用 parsed.provider 即可。
- */
+/** provider 名 = providerRef 第二段（该段就是多模态模型所在 provider/adapter 的注册名）。 */
 export function resolveProviderName(_ctx: any, providerRef: string): string | null {
     const parsed = parseProviderRef(providerRef)
     return parsed === null ? null : parsed.provider
 }
 
-/** 由 providerRef 解析当前生效的多模态调用参数（{provider, model}）。失败抛可操作错误。 */
-export async function resolveProvider(ctx: any, cfg: Record<string, any>): Promise<{ provider: string; model: string }> {
+/** 取当前会话选中的模型（{provider, model}）；取不到返回 undefined。 */
+function currentModelOf(ctx: any, agent: any): { provider: string; model: string } | undefined {
+    if (agent === undefined) return undefined
+    try {
+        const agents = ctx.get('agents')
+        const current = agents && typeof agents.selectionFor === 'function' ? agents.selectionFor(agent).current : undefined
+        if (current && typeof current.provider === 'string' && current.provider !== ''
+            && typeof current.model === 'string' && current.model !== '') {
+            return { provider: current.provider, model: current.model }
+        }
+    } catch { /* agents 服务不可用则忽略 */ }
+    return undefined
+}
+
+/**
+ * 由配置解析当前生效的多模态调用参数（{provider, model}）。
+ * 未配置 providerRef 时默认使用当前会话选中的模型；两者都不可用时抛可操作错误。
+ */
+export async function resolveProvider(ctx: any, cfg: Record<string, any>, agent?: any): Promise<{ provider: string; model: string }> {
     const ref = String(cfg.providerRef || '')
-    if (ref === '') {
-        throw new Error('未配置多模态模型：请在设置 → DshOmniFile → 从「设置-模型」中选择一个多模态模型')
+    if (ref !== '') {
+        const parsed = parseProviderRef(ref)
+        if (parsed === null) {
+            throw new Error('多模态模型配置无效：providerRef="' + ref + '" 格式应为 <设置命名空间>/<提供商>/<模型id>')
+        }
+        return { provider: resolveProviderName(ctx, ref) ?? parsed.provider, model: parsed.model }
     }
-    const parsed = parseProviderRef(ref)
-    if (parsed === null) {
-        throw new Error('多模态模型配置无效：providerRef="' + ref + '" 格式应为 <设置命名空间>/<提供商>/<模型id>')
+    const current = currentModelOf(ctx, agent)
+    if (current !== undefined) return current
+    throw new Error('未配置多模态模型：请在 设置 → DshOmniFile → 多模态模型 中选择一个多模态模型（未配置时默认使用当前会话模型）')
+}
+
+/** 判断模型是否支持图片输入（adapter 声明 inputModalities 为准；无法确定返回 undefined）。 */
+export async function modelSupportsImage(ctx: any, provider: string, model: string): Promise<boolean | undefined> {
+    const llm = ctx.get('llm')
+    if (llm === undefined || typeof llm.resolveModelInfo !== 'function') return undefined
+    try {
+        const info = await llm.resolveModelInfo(provider, model)
+        return Array.isArray(info?.inputModalities) && info.inputModalities.length > 0 ? info.inputModalities.includes('image') : undefined
+    } catch {
+        return undefined
     }
-    const provider = resolveProviderName(ctx, ref) ?? parsed.provider
-    return { provider, model: parsed.model }
+}
+
+/** 多模态校验：模型不支持图片输入时抛可操作错误（dshomnifile 不对图片识别，提示用户）。 */
+export async function assertModelSupportsImage(ctx: any, provider: string, model: string): Promise<void> {
+    const image = await modelSupportsImage(ctx, provider, model)
+    if (image === false) {
+        throw new Error('当前配置的模型不支持图片输入（' + provider + '/' + model + '），dshomnifile 将不对图片进行识别。'
+            + '请在 设置 → DshOmniFile → 多模态模型 中改选一个支持图片的多模态模型，或切换当前会话模型后重试。')
+    }
 }
 
 /* ═══════════════════════════════════════════════════════════════════
@@ -146,8 +177,7 @@ const ADMITTED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', '
 
 /**
  * 直连兜底：官方 llm.stream + pi-ai adapter 链路不可用时，按 providerRef 直连
- * OpenAI 兼容 /chat/completions（image_url base64 + 非流式）——与旧版本验证过的
- * 调用方式一致（local-vision 等 vLLM 服务实测可用）。仅作为故障转移，官方链路优先。
+ * OpenAI 兼容 /chat/completions（image_url base64 + 非流式）。仅作为故障转移，官方链路优先。
  */
 export async function describeViaDirectHttp(
     ctx: any,
@@ -158,7 +188,7 @@ export async function describeViaDirectHttp(
 ): Promise<string> {
     const ref = String(cfg.providerRef || '')
     const parsed = parseProviderRef(ref)
-    if (parsed === null) throw new Error('providerRef 无效，无法直连兜底：' + ref)
+    if (parsed === null) throw new Error('providerRef 无效，无法直连兜底（当前使用会话默认模型时直连不可用）：' + ref)
     const ns = String(ref.split('/')[0] || '')
     const providerRoute = resolveProviderName(ctx, ref) ?? parsed.provider
 
@@ -202,7 +232,6 @@ export async function describeViaDirectHttp(
         stream: false,
         max_tokens: cfg.maxTokens >= 1 ? cfg.maxTokens : 8192,
     }
-    if (typeof cfg.temperature === 'number' && Number.isFinite(cfg.temperature)) body.temperature = cfg.temperature
     if (signal !== undefined && signal.aborted) throw new Error('解析已取消')
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), cfg.timeoutMs || 60000)
@@ -237,8 +266,9 @@ export async function describeViaDirectHttp(
 
 /**
  * 调用一次多模态模型描述图片（官方路径）。
- * @param imagePath - 图片文件绝对路径（已落盘在会话工作区）。
- * @param prompt - 发送给模型的提问（缺省用 cfg.describePrompt）。
+ * @param imagePath - 图片文件绝对路径。
+ * @param prompt - 发送给模型的提问（缺省用 cfg.describePrompt 模板）。
+ * @param agent - 会话 agent（用于未配置时默认当前会话模型）。
  */
 export async function describeImage(
     ctx: any,
@@ -246,8 +276,10 @@ export async function describeImage(
     imagePath: string,
     prompt?: string,
     signal?: AbortSignal,
+    agent?: any,
 ): Promise<string> {
-    const { provider, model } = await resolveProvider(ctx, cfg)
+    const { provider, model } = await resolveProvider(ctx, cfg, agent)
+    await assertModelSupportsImage(ctx, provider, model)
     const attachments = ctx.get('attachments')
     const llm = ctx.get('llm')
     if (attachments === undefined || typeof attachments.saveImages !== 'function') {
@@ -273,9 +305,8 @@ export async function describeImage(
     })
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), cfg.timeoutMs || 60000)
-    const outerSignal = signal
-    if (outerSignal !== undefined && typeof outerSignal.addEventListener === 'function') {
-        outerSignal.addEventListener('abort', () => controller.abort(), { once: true })
+    if (signal !== undefined && typeof signal.addEventListener === 'function') {
+        signal.addEventListener('abort', () => controller.abort(), { once: true })
     }
     const assembler = new BlockAssembler()
     try {
@@ -345,9 +376,10 @@ export async function describeImageCached(
     imagePath: string,
     prompt?: string,
     signal?: AbortSignal,
+    agent?: any,
 ): Promise<string> {
     const finalPrompt = effectivePrompt(cfg, prompt)
-    const { provider, model } = await resolveProvider(ctx, cfg)
+    const { provider, model } = await resolveProvider(ctx, cfg, agent)
     const hash = await imageHash(imagePath)
     const key = hash === null ? imagePath : hash + '|' + finalPrompt + '|' + provider + '|' + model
     const cached = describeCacheGet(key)
@@ -356,10 +388,8 @@ export async function describeImageCached(
         return cached
     }
     logger.debug('describe cache MISS -> describe', { image: imagePath, hash: hash ? hash.slice(0, 8) : null, provider, model })
-    const text = await describeGate(cfg, () => describeImage(ctx, cfg, imagePath, finalPrompt, signal))
+    const text = await describeGate(cfg, () => describeImage(ctx, cfg, imagePath, finalPrompt, signal, agent))
     describeCacheSet(key, text)
     logger.debug('describe cached', { image: imagePath, len: text.length })
     return text
 }
-
-

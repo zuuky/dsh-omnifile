@@ -6,7 +6,7 @@ import z from '@deepseek-ai/schemastery';
 export declare const DEFAULT_DESCRIBE_PROMPT = "\u8BF7\u6309\u8981\u6C42\u63CF\u8FF0\u8FD9\u5F20\u56FE\u7247\u3002";
 /** 识图时的系统提示词（无图片能力模型的替代说明）。 */
 export declare const DESCRIBE_SYSTEM: string;
-/** 请求 JSON body 上限（进程/状态/打开等小型请求用）；上传走 /save 按 maxFileBytes 单独放大。 */
+/** 请求 JSON body 上限（小型请求用）；上传走 /save 按 maxFileBytes 单独放大。 */
 export declare const MAX_REQUEST_BODY_BYTES: number;
 /** base64 相对原始字节的体积膨胀系数（base64 长度 ≈ 字节数 × 4/3）。 */
 export declare const BASE64_INFLATE: number;
@@ -22,7 +22,6 @@ export declare const Config: z<Schemastery.ObjectS<{
     timeoutMs: z<number, number>;
     maxFileBytes: z<number, number>;
     concurrency: z<number, number>;
-    temperature: z<number, number>;
     maxTokens: z<number, number>;
     maxBatchFiles: z<number, number>;
     logLevel: z<string, string>;
@@ -34,7 +33,6 @@ export declare const Config: z<Schemastery.ObjectS<{
     timeoutMs: z<number, number>;
     maxFileBytes: z<number, number>;
     concurrency: z<number, number>;
-    temperature: z<number, number>;
     maxTokens: z<number, number>;
     maxBatchFiles: z<number, number>;
     logLevel: z<string, string>;

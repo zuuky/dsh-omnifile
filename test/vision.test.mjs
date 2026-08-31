@@ -2,20 +2,21 @@
  * dsh-omnifile 多模态识图（vision）回归测试（node:test）
  * 运行：node --test test/vision.test.mjs
  *
- * 覆盖（针对 0.1.2-alpha.1 重构实现）：
- *  - providerRef 解析：格式、非法输入、provider 名反查（settingsNs → route）；
- *  - resolveProvider：由 cfg.providerRef 求 {provider, model}，缺失/非法抛可操作错误；
- *  - enumerateModels：枚举候选多模态模型（image 标注、ref 合成、omnifile-* 变体跳过）；
- *  - createLimiter：并发限制器（不拒绝、排队等待，识图并发默认 10 的底层）。
- * 实现从 lib/index.js（宿主 bundle）按源码提取纯函数：parseProviderRef / resolveProviderName /
- * resolveProvider / enumerateModels / createLimiter。
+ * 覆盖（针对新需求）：
+ *  - providerRef 解析：格式、非法输入、provider 名反查；
+ *  - resolveProvider：由 cfg.providerRef 求 {provider, model}；未配置时默认当前会话模型（agent）；
+ *  - modelSupportsImage / assertModelSupportsImage：配置模型非多模态时提示用户；
+ *  - enumerateModels：枚举候选模型（image 标注、ref 合成、omnifile-* 变体跳过）；
+ *  - createLimiter：并发限制器（不拒绝、排队等待）。
+ * 实现从 lib/index.js（宿主 bundle）按源码提取纯函数。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { loadVisionUtils } from './helpers.mjs'
 
 const {
-    parseProviderRef, resolveProviderName, resolveProvider, extnameOfMedia, enumerateModels, looksVision, createLimiter,
+    parseProviderRef, resolveProviderName, resolveProvider, modelSupportsImage, assertModelSupportsImage,
+    extnameOfMedia, enumerateModels, looksVision, createLimiter,
 } = loadVisionUtils()
 
 /* ============ 1. providerRef 解析 ============ */
@@ -49,14 +50,45 @@ test('resolveProviderName：返回 providerRef 第二段；非法输入 null（�
 })
 
 /* ============ 3. resolveProvider（cfg.providerRef → {provider, model}） ============ */
-test('resolveProvider：由 providerRef 求 provider/model；缺失与非法抛可操作错误', async () => {
+test('resolveProvider：由 providerRef 求 provider/model；缺失且无 agent 抛可操作错误', async () => {
     const ctx = { get: (k) => k === 'llm' ? { listConfigurableProviders: () => [] } : undefined }
     const ok = await resolveProvider(ctx, { providerRef: 'llm-pi-ai/vision/general-model' })
     assert.deepEqual(ok, { provider: 'vision', model: 'general-model' })
 
-    await assert.rejects(() => resolveProvider(ctx, { providerRef: '' }), /未配置多模态模型/, '缺失抛可操作错误')
-    await assert.rejects(() => resolveProvider(ctx, {}), /未配置多模态模型/, '无 providerRef 抛错')
+    await assert.rejects(() => resolveProvider(ctx, {}), /未配置多模态模型/, '缺失抛可操作错误')
     await assert.rejects(() => resolveProvider(ctx, { providerRef: 'bad/ref' }), /providerRef=/, '非法格式抛错')
+})
+
+/* ============ 3.5 resolveProvider：未配置时默认当前会话模型 ============ */
+test('resolveProvider：未配置 providerRef 时默认当前会话选中的模型', async () => {
+    const { resolveProvider: withCurrent } = loadVisionUtils((_ctx, agent) =>
+        agent === undefined ? undefined : { provider: 'vision', model: 'general-model' })
+    const ctx = { get: (k) => k === 'llm' ? { listConfigurableProviders: () => [] } : undefined }
+    assert.deepEqual(
+        await withCurrent(ctx, {}, { id: 'agent-1' }),
+        { provider: 'vision', model: 'general-model' },
+        'agent 存在时返回其当前模型')
+    await assert.rejects(() => withCurrent(ctx, {}, undefined), /未配置多模态模型/, '无 agent 时仍抛可操作错误')
+})
+
+/* ============ 3.7 多模态校验（配置模型不支持图片时提示用户） ============ */
+test('modelSupportsImage：按 inputModalities 判定；resolveModelInfo 缺失返回 undefined', async () => {
+    const llm = { resolveModelInfo: async () => ({ inputModalities: ['text', 'image'] }) }
+    assert.equal(await modelSupportsImage({ get: () => llm }, 'p', 'm'), true, '含 image → true')
+    const llmText = { resolveModelInfo: async () => ({ inputModalities: ['text'] }) }
+    assert.equal(await modelSupportsImage({ get: () => llmText }, 'p', 'm'), false, '仅 text → false')
+    assert.equal(await modelSupportsImage({ get: () => undefined }, 'p', 'm'), undefined, 'llm 缺失 → undefined')
+})
+
+test('assertModelSupportsImage：非多模态模型抛可操作错误（不对图片识别，提示用户）', async () => {
+    const llmText = { resolveModelInfo: async () => ({ inputModalities: ['text'] }) }
+    await assert.rejects(
+        () => assertModelSupportsImage({ get: () => llmText }, 'p', 'm'),
+        /不支持图片输入.*多模态/, '提示用户改选多模态模型')
+    const llmImage = { resolveModelInfo: async () => ({ inputModalities: ['text', 'image'] }) }
+    await assert.doesNotReject(
+        () => assertModelSupportsImage({ get: () => llmImage }, 'p', 'm'),
+        '多模态模型不抛错')
 })
 
 /* ============ 4. enumerateModels（候选目录） ============ */

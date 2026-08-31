@@ -1,6 +1,6 @@
 /**
  * 客户端样式（统一注入）：文件 dock/chip、上传按钮、拖拽遮罩、
- * 聊天文件卡片（展开限高滚动）、marker 隐藏、设置面板。
+ * 聊天文件卡片（一行一个文件）、marker 隐藏、设置面板。
  */
 
 export const css = [
@@ -20,24 +20,12 @@ export const css = [
     '.omnifile-upload-btn:disabled{opacity:.5;cursor:default;}',
     '.omnifile-overlay{position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;pointer-events:none;background:rgba(20,40,120,.08);backdrop-filter:blur(1px);font-size:15px;color:var(--dsw-alias-label-primary,#222);}',
     '.omnifile-overlay-box{background:var(--dsw-alias-bg-elevation,#fff);border:1px dashed var(--dsw-alias-brand-primary,#4b6bfb);border-radius:14px;padding:18px 28px;box-shadow:0 8px 30px rgba(0,0,0,.15);}',
-    /* ── chat-card：聊天文件卡片 / 解析卡片 / marker 隐藏 ── */
+    /* ── chat-card：聊天文件卡片（一行一个文件，点击本地打开）+ marker 隐藏 ── */
     '.omnifile-chat-group{box-sizing:border-box;display:flex;flex-direction:column;gap:6px;width:100%;}',
     '.omnifile-chat-files{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;width:100%;}',
     '.omnifile-chat-card{box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;max-width:300px;height:34px;padding:0 10px;border:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.12));border-radius:10px;background:var(--dsw-specific-tip,rgba(128,128,128,.08));cursor:pointer;color:var(--dsw-alias-label-primary,#222);font-size:12px;text-align:left;}',
     '.omnifile-chat-card:hover{background:rgba(0,0,0,.08);}',
     '.omnifile-chat-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:auto;}',
-    '.omnifile-parse-block{box-sizing:border-box;display:flex;flex-direction:column;gap:4px;width:100%;min-width:0;}',
-    '.omnifile-parse-row{box-sizing:border-box;display:flex;align-items:center;gap:8px;height:30px;max-width:100%;padding:0 10px;border:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.12));border-radius:10px;background:var(--dsw-specific-tip,rgba(128,128,128,.08));cursor:pointer;color:var(--dsw-alias-label-primary);font-size:13px;line-height:1;user-select:none;}',
-    '.omnifile-parse-row:hover{background:rgba(0,0,0,.08);}',
-    '.omnifile-parse-icon{flex:none;font-size:14px;line-height:1;}',
-    '.omnifile-parse-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:auto;color:var(--dsw-alias-label-primary);}',
-    '.omnifile-parse-caret{flex:none;width:12px;text-align:center;font-size:11px;line-height:1;color:var(--dsw-alias-label-tertiary,#888);}',
-    '.omnifile-parse-open{flex:none;display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0;border:none;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary,#666);cursor:pointer;font-size:13px;line-height:1;}',
-    '.omnifile-parse-open:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.06));color:var(--dsw-alias-label-primary,#222);}',
-    '.omnifile-parse-body{box-sizing:border-box;width:100%;min-width:0;max-height:360px;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-width:thin;border:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.12));border-radius:10px;background:var(--dsw-specific-input-major,var(--dsw-alias-bg-base,#fff));}',
-    '.omnifile-parse-pre{margin:0;padding:10px 12px;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px;line-height:1.6;color:var(--dsw-alias-label-primary,#222);}',
-    '.omnifile-parse-hint{padding:10px 12px;font-size:12px;line-height:1.6;color:var(--dsw-alias-label-tertiary,#888);}',
-    '.omnifile-parse-error{color:var(--dsw-alias-state-error-primary,#d03050);}',
     '.omnifile-hidden-marker{display:none!important;}',
     /* ── settings：设置面板 ── */
     '.omnifile-hint{color:var(--dsw-alias-label-tertiary,#888);font-size:12px;line-height:1.6;}',
@@ -62,19 +50,6 @@ export const css = [
     '.omnifile-cfg-saved{font-size:12px;color:var(--dsw-alias-state-success-primary,#16a34a);display:inline-flex;align-items:center;gap:4px;}',
     '.omnifile-cfg-empty{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border:1px dashed var(--dsw-alias-border-l2,rgba(0,0,0,.16));border-radius:10px;background:var(--dsw-alias-bg-base,rgba(255,255,255,.4));}',
     '.omnifile-cfg-empty p{margin:0;font-size:12px;line-height:1.7;color:var(--dsw-alias-label-tertiary,#888);}',
-    /* 图片缩略图 + 灯箱预览 */
-    '.omnifile-parse-row-image{display:flex;align-items:center;gap:10px;}',
-    '.omnifile-thumb-btn{flex:none;padding:0;border:none;background:transparent;cursor:zoom-in;border-radius:8px;overflow:hidden;line-height:0;}',
-    '.omnifile-thumb{display:block;width:88px;height:88px;object-fit:cover;border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.14));border-radius:8px;background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.05));}',
-    '.omnifile-thumb-fallback{display:flex;align-items:center;justify-content:center;width:88px;height:88px;border:1px dashed var(--dsw-alias-border-l2,rgba(0,0,0,.16));border-radius:8px;font-size:22px;}',
-    '.omnifile-parse-meta{display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0;flex:auto;}',
-    '.omnifile-lightbox{position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.62);padding:24px;}',
-    '.omnifile-lightbox-inner{display:flex;flex-direction:column;gap:10px;max-width:min(90vw,1200px);max-height:90vh;background:var(--dsw-alias-bg-base,#fff);border-radius:14px;padding:14px;box-shadow:0 18px 60px rgba(0,0,0,.4);}',
-    '.omnifile-lightbox-head{display:flex;align-items:center;gap:12px;}',
-    '.omnifile-lightbox-name{flex:auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:500;color:var(--dsw-alias-label-primary,#222);}',
-    '.omnifile-lightbox-close{flex:none;padding:2px 10px;border:none;border-radius:6px;background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.06));color:var(--dsw-alias-label-primary,#222);font-size:14px;cursor:pointer;}',
-    '.omnifile-lightbox-img{max-width:100%;max-height:min(74vh,900px);object-fit:contain;border-radius:8px;}',
-    '.omnifile-lightbox-empty{display:flex;align-items:center;justify-content:center;min-height:200px;color:var(--dsw-alias-label-tertiary,#888);font-size:13px;}',
 ].join('')
 
 /** 安装样式（独立 <style> 标签，幂等）。 */

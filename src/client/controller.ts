@@ -1,9 +1,8 @@
 /**
- * 客户端核心控制器：文件记录、上传管线、chip 插入（始终置顶）、序列化与移除。
+ * 客户端核心控制器：文件记录、上传落盘、chip 插入（始终置顶）、序列化与移除。
  *
- * 统一管线（0.1.2-alpha.1 简化版）：任意文件 → /save 落盘 → 插入引用 chip → 发送时
- * serialize 只返回「文件：<绝对路径>」引用；不提前解析、不锁定/干预发送——模型按需调用
- * dshomnifile 工具解析（图片带问题多模态 / 文档 anydoc / 二进制忽略）。
+ * 统一管线：任意文件 → /save 落盘 → 插入引用 chip → 发送时 serialize 只返回「文件：<绝对路径>」引用；
+ * 不提前解析、不锁定/干预发送——模型按需调用 dshomnifile 工具解析。
  */
 import { SOURCE, SOURCE_REF } from '../core/index.js'
 import { id, messageOf } from '../core/client/util.js'
@@ -24,9 +23,7 @@ function chipLabel(name: string): string {
     return s.slice(0, Math.max(1, CHIP_LABEL_MAX - 1)) + '…'
 }
 
-/** 由 occurrence（clipboard 坐标）推导每个 chip 在 DETECT 文本里的起止区间。
- *  官方 composer：DETECT 里一个 chip 正好 1 个 U+FFFC；occurrence.offset/length 是 clipboard
- *  坐标（含 @+label）。换算：detect 偏移 = clipboard 偏移 - Σ(前面各 chip 的 (clipLen-1))。 */
+/** 由 occurrence（clipboard 坐标）推导每个 chip 在 DETECT 文本里的起止区间。 */
 function detectSpanOfOccurrences(occurrences: any[]): Array<{ occ: any; start: number; end: number }> {
     const sorted = (Array.isArray(occurrences) ? occurrences : [])
         .filter((o) => o && typeof o === 'object' && typeof o.offset === 'number')
@@ -63,7 +60,6 @@ class OmnifileController {
     records = new Map<string, OmnifileRecord>()
     listeners = new Set<() => void>()
     revision = 0
-    _parsedCache = new Map<string, Promise<string>>()
     limits = Object.assign({}, DEFAULT_LIMITS)
 
     constructor(ctx: any) {
@@ -96,18 +92,6 @@ class OmnifileController {
         return () => { this.listeners.delete(fn) }
     }
 
-    /** 遥测：把 client 链路关键事件上报宿主（/api/omnifile/log），排障定位用。 */
-    report(level: 'info' | 'warn' | 'error', tag: string, detail?: Record<string, any>): void {
-        try {
-            if (typeof fetch !== 'function') return
-            fetch('/api/omnifile/log', {
-                method: 'POST',
-                headers: { 'content-type': 'application/json' },
-                body: JSON.stringify({ level, message: tag, data: detail }),
-            }).catch(() => {})
-        } catch { /* ignore */ }
-    }
-
     getSnapshot(): number {
         return this.revision
     }
@@ -138,7 +122,7 @@ class OmnifileController {
         }
     }
 
-    /** 聚焦输入框文本域 + 自动换行（chip 之后补一个空行，输入从新行开始）。 */
+    /** 聚焦输入框文本域（chip 之后输入从新行开始）。 */
     focusComposer(): void {
         try {
             const candidates = () => (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function')
@@ -216,7 +200,7 @@ class OmnifileController {
             ref,
             label: chipLabel(file.name),
             appearance: 'file',
-            clipboardText: '[文件: ' + file.name + ']',
+            clipboardText: '文件: ' + file.name,
         }, { start: span.start, end: span.start, draftRev: span.draftRev })
         if (!accepted) {
             this.records.delete(ref)
@@ -251,20 +235,16 @@ class OmnifileController {
         if (failures.length > 0) {
             try { input.notify('error', failures.join('；')) } catch { /* ignore */ }
         }
-        /* 选完文件后自动聚焦 + 输入区保持可换行。 */
         if (refs.length > 0) this.focusComposer()
     }
 
     /** 发送期序列化 codec：返回「文件：<绝对路径>」引用（模型据此按需解析）。 */
-    async serialize(ref: string, _signal?: AbortSignal): Promise<string> {
+    async serialize(ref: string): Promise<string> {
         const record = this.records.get(ref)
         if (record === undefined) {
-            /* chip 还在输入框但记录丢失（如页面重载后旧 chip 被还原）：返回空会让消息少了文件标记，
-             * 记一条告警便于排查「发送后无文件卡片」。 */
             logger.warn('serialize: 未知引用（records 无此文件）', { ref })
             return ''
         }
-        this.report('info', 'send-ref', { ref, sessionId: record.sessionId, kind: record.kind, name: String(record.name || '').slice(0, 24) })
         return SOURCE_REF + (record.path || record.name) + '\n'
     }
 
@@ -291,21 +271,6 @@ class OmnifileController {
                 body: JSON.stringify({ sessionId, path }),
             })
         } catch { /* ignore */ }
-    }
-
-    /** 懒加载解析结果（<uploads>/<源文件名>.md）：按 会话|路径 缓存。 */
-    loadParsed(sessionId: string, file: any): Promise<string> {
-        const path = file && file.path
-        if (typeof path !== 'string' || path === '') return Promise.reject(new Error('没有可加载的解析文件'))
-        const key = String(sessionId || '') + '|' + path
-        if (this._parsedCache.has(key)) return Promise.resolve(this._parsedCache.get(key) as Promise<string>)
-        const promise = fetch('/api/omnifile/parsed?sessionId=' + encodeURIComponent(String(sessionId || ''))
-            + '&path=' + encodeURIComponent(path))
-            .then((response) => { if (!response.ok) throw new Error('加载解析内容失败（HTTP ' + response.status + '）'); return response.text() })
-            .then((text) => { if (text === '') throw new Error('解析内容为空'); return text })
-        this._parsedCache.set(key, promise)
-        promise.catch(() => this._parsedCache.delete(key))
-        return promise
     }
 }
 

@@ -1,6 +1,6 @@
 /**
- * 设置页「DshOmniFile」小节：选择「设置-模型」中的多模态模型（providerRef），
- * 以及少量识图/上传参数。通过 settings.section 槽位 + settingsScope.bind 读写。
+ * 设置页「DshOmniFile」小节：选择多模态模型（providerRef，仅多模态模型）+ 并发/template/maxTokens 等参数。
+ * 模型目录来自 /api/omnifile/models（DSH 已配置且支持图片输入的模型）；未选择时默认使用当前会话模型。
  */
 import * as React from 'react'
 import {NAMESPACE} from '../core/index.js'
@@ -45,7 +45,7 @@ function OmnifileSettings(props: any): any {
 
     const commit = () => {
         const target = draft || base
-        const fields = ['providerRef', 'describePrompt', 'concurrency', 'temperature', 'maxTokens',
+        const fields = ['providerRef', 'describePrompt', 'concurrency', 'maxTokens',
             'maxBatchFiles', 'maxFileBytes', 'timeoutMs', 'logLevel', 'pdfScan', 'pdfPython']
         const writes: Array<[string, any]> = fields
             .filter((key) => target[key] !== undefined && target[key] !== null)
@@ -98,7 +98,7 @@ function OmnifileSettings(props: any): any {
                 ),
             ]),
             activeRef === ''
-                ? React.createElement('span', { className: 'omnifile-cfg-hint' }, '保存后记为唯一引用 providerRef；端点/密钥来自「设置-模型」。')
+                ? React.createElement('span', { className: 'omnifile-cfg-hint' }, '未选择时默认使用当前会话选中的模型（若其支持图片输入）。')
                 : null,
             catalogError && React.createElement('div', { className: 'omnifile-cfg-error' }, '⚠ ' + catalogError),
             catalog !== null && catalog.length === 0 && !catalogError
@@ -110,7 +110,6 @@ function OmnifileSettings(props: any): any {
         React.createElement('hr', { className: 'omnifile-cfg-divider' }),
         React.createElement('div', { className: 'omnifile-cfg-grid' }, [
             field('并发数', numberInput('concurrency', 10, 1, 1, true), '同时识别图片的任务数，超过的自动排队等待，不拒绝（默认 10）'),
-            field('温度', numberInput('temperature', 0.7, 0, 0.1), '采样温度 temperature（0-2，默认 0.7）'),
             field('最大 token', numberInput('maxTokens', 8192, 1, 128, true), '单次识图输出最大 token 数（默认 8192）'),
             field('超时 ms', numberInput('timeoutMs', 60000, 1000, 1000, true), '单次多模态调用超时毫秒数（默认 60000）'),
             field('单文件 MB', numberInput('maxFileBytes', 50 * 1024 * 1024, 1, 1), '单个上传文件大小上限（MB），存储为字节数'),

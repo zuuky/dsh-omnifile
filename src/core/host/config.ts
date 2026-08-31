@@ -15,7 +15,7 @@ export const DESCRIBE_SYSTEM = [
     '使用与图片中文字相同的语言作答；图片没有文字时使用中文。',
 ].join('\n')
 
-/** 请求 JSON body 上限（进程/状态/打开等小型请求用）；上传走 /save 按 maxFileBytes 单独放大。 */
+/** 请求 JSON body 上限（小型请求用）；上传走 /save 按 maxFileBytes 单独放大。 */
 export const MAX_REQUEST_BODY_BYTES = 8 * 1024 * 1024
 /** base64 相对原始字节的体积膨胀系数（base64 长度 ≈ 字节数 × 4/3）。 */
 export const BASE64_INFLATE = 4 / 3
@@ -35,7 +35,6 @@ export const Config = z.object({
     timeoutMs: z.number().default(60000).description('单次多模态调用的超时（毫秒）'),
     maxFileBytes: z.number().default(50 * 1024 * 1024).description('单个上传文件大小上限'),
     concurrency: z.number().default(10).description('调用多模态模型的并发数（默认 10）'),
-    temperature: z.number().default(0.7).description('多模态模型采样温度（0-2，默认 0.7）'),
     maxTokens: z.number().default(8192).description('多模态模型单次输出最大 token 数（默认 8192）'),
     maxBatchFiles: z.number().default(20).description('单次上传文件总数上限（图片也是文件；默认 20）'),
     logLevel: z.string().default('warn').description('日志级别：debug/info/warn/error（debug 最详细，便于排障）'),
@@ -43,7 +42,4 @@ export const Config = z.object({
     pdfPython: z.string().default('').description('PDF 扫描页渲染所用 Python 解释器（已装好 pymupdf/fitz 模块）的路径；留空自动探测 python3/python。可用环境变量 DSH_OMNIFILE_PYTHON 覆盖'),
 })
 
-/* 说明：以下旧字段已从 schema 移除（回归固定合理默认值，不再作为可配置项）：
- * maxNameChars / describeCacheMax / progressPollMs / reasoningEffort / thinking / topP /
- * enableVariants / maxDocImages / docMaxChars / maxBatchImages。
- * 旧 settings.yaml 中的多余键由 DSH settings 层自动忽略，不报错。 */
+/* 旧 settings.yaml 中的多余键由 DSH settings 层自动忽略，不报错。 */

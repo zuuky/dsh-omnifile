@@ -3,37 +3,35 @@ export declare function parseProviderRef(providerRef: string): {
     provider: string;
     model: string;
 } | null;
-/**
- * 解析「provider 名」= providerRef 的第二段（providerRef 格式 <ns>/<provider>/<model>，
- * 该段本身就是多模态模型所在 provider/adapter 的注册名，是唯一权威来源）。
- *
- * 之前实现用 listConfigurableProviders 目录 find(settingsNs) 取首个 entry 再经
- * settingsPath[1] 反查 route——目录里可能混入同命名空间下的其它内置路由（实测出现
- * amazon-bedrock），find 误命中后 provider 被解析成错误 adapter →
- * `no adapter registered for provider "amazon-bedrock"`（官方 NO_ADAPTER）与
- * 直连查 providers.amazon-bedrock 无 baseURL。直接使用 parsed.provider 即可。
- */
+/** provider 名 = providerRef 第二段（该段就是多模态模型所在 provider/adapter 的注册名）。 */
 export declare function resolveProviderName(_ctx: any, providerRef: string): string | null;
-/** 由 providerRef 解析当前生效的多模态调用参数（{provider, model}）。失败抛可操作错误。 */
-export declare function resolveProvider(ctx: any, cfg: Record<string, any>): Promise<{
+/**
+ * 由配置解析当前生效的多模态调用参数（{provider, model}）。
+ * 未配置 providerRef 时默认使用当前会话选中的模型；两者都不可用时抛可操作错误。
+ */
+export declare function resolveProvider(ctx: any, cfg: Record<string, any>, agent?: any): Promise<{
     provider: string;
     model: string;
 }>;
+/** 判断模型是否支持图片输入（adapter 声明 inputModalities 为准；无法确定返回 undefined）。 */
+export declare function modelSupportsImage(ctx: any, provider: string, model: string): Promise<boolean | undefined>;
+/** 多模态校验：模型不支持图片输入时抛可操作错误（dshomnifile 不对图片识别，提示用户）。 */
+export declare function assertModelSupportsImage(ctx: any, provider: string, model: string): Promise<void>;
 /** mediaType → 扩展名（图片落盘用）。 */
 export declare function extnameOfMedia(mediaType: string): string;
 /**
  * 直连兜底：官方 llm.stream + pi-ai adapter 链路不可用时，按 providerRef 直连
- * OpenAI 兼容 /chat/completions（image_url base64 + 非流式）——与旧版本验证过的
- * 调用方式一致（local-vision 等 vLLM 服务实测可用）。仅作为故障转移，官方链路优先。
+ * OpenAI 兼容 /chat/completions（image_url base64 + 非流式）。仅作为故障转移，官方链路优先。
  */
 export declare function describeViaDirectHttp(ctx: any, cfg: Record<string, any>, imagePath: string, prompt?: string, signal?: AbortSignal): Promise<string>;
 /**
  * 调用一次多模态模型描述图片（官方路径）。
- * @param imagePath - 图片文件绝对路径（已落盘在会话工作区）。
- * @param prompt - 发送给模型的提问（缺省用 cfg.describePrompt）。
+ * @param imagePath - 图片文件绝对路径。
+ * @param prompt - 发送给模型的提问（缺省用 cfg.describePrompt 模板）。
+ * @param agent - 会话 agent（用于未配置时默认当前会话模型）。
  */
-export declare function describeImage(ctx: any, cfg: Record<string, any>, imagePath: string, prompt?: string, signal?: AbortSignal): Promise<string>;
+export declare function describeImage(ctx: any, cfg: Record<string, any>, imagePath: string, prompt?: string, signal?: AbortSignal, agent?: any): Promise<string>;
 /**
  * 带缓存的多模态识别：同一图片内容 + 同一提示词 + 同一 provider/model 时复用结果。
  */
-export declare function describeImageCached(ctx: any, cfg: Record<string, any>, imagePath: string, prompt?: string, signal?: AbortSignal): Promise<string>;
+export declare function describeImageCached(ctx: any, cfg: Record<string, any>, imagePath: string, prompt?: string, signal?: AbortSignal, agent?: any): Promise<string>;

@@ -159,7 +159,7 @@ function registerFileCodec(ctx: any, controller: OmnifileController): void {
     }
     ctx.effect(() => {
         return triggers.registerSource({
-            trigger: '#',
+            trigger: '@',
             name: SOURCE,
             order: 1000,
             candidates: () => Promise.resolve([]),
@@ -168,10 +168,7 @@ function registerFileCodec(ctx: any, controller: OmnifileController): void {
                     const record = controller.records.get(ref)
                     return record ? '[' + SOURCE + ': ' + record.name + ']' : '[' + SOURCE + ']'
                 },
-                serialize: (ref: string, signal?: AbortSignal) => {
-                    controller.report('info', 'codec-serialize-called', { ref })
-                    return controller.serialize(ref, signal)
-                },
+                serialize: (ref: string, _signal?: AbortSignal) => controller.serialize(ref),
             },
         })
     }, 'dsh-omnifile: file reference codec')

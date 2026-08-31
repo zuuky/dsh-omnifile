@@ -33,7 +33,7 @@ function bootWithSave() {
 
 /** 便捷：向 controller 注入一条记录 + 对应 occurrence。 */
 function seedRecord(b, ref, overrides = {}) {
-    const rec = { ref, sessionId: 's1', name: 'a.docx', path: 'C:/w/uploads/a.docx', kind: 'doc', size: 1024, status: 'ready', _controller: new AbortController(), ...overrides }
+    const rec = { ref, sessionId: 's1', name: 'a.docx', path: 'C:/w/uploads/a.docx', kind: 'doc', size: 1024, status: 'ready', ...overrides }
     b.controller.records.set(ref, rec)
     b.occurrences = [{ source: '文件', occurrenceId: 'o' + ref, ref, offset: 0, length: 8 }]
     return rec
@@ -65,7 +65,7 @@ test('上传：save → chip 上屏 → 不调用 /process、不设置任何排�
     const rec = b.controller.records.get(ref)
     assert.equal(rec.kind, 'doc', 'kind=doc')
     assert.equal(rec.status, 'ready', '状态 ready（不解析，也无 done/processing）')
-    assert.ok(calls.every((c) => !c.includes('/api/omnifile/process')), '未调用 /process：' + JSON.stringify(calls))
+    assert.ok(calls.every((c) => !c.includes('/api/omnifile/log')), '不发送任何遥测：' + JSON.stringify(calls))
     assert.equal(b.fakeInput.insertReference.toString().length > 0, true, 'insertReference 接口可用（chip 由 fakeInput 返回 accepted）')
 })
 

@@ -5,8 +5,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import vm from 'node:vm'
-import { KIND_IMAGE, KIND_DOC, KIND_TEXT, KIND_MEDIA, KIND_OTHER,
-    MARKER_PREFIX, MARKER_STATUS_OK, MARKER_STATUS_UNREADABLE, MARKER_STATUS_FAILED, sourcePathOf } from '../lib/common.js'
+import { KIND_IMAGE, KIND_DOC, KIND_TEXT, KIND_MEDIA, KIND_OTHER, SOURCE_REF } from '../lib/common.js'
 
 const ROOT = path.resolve(import.meta.dirname, '..')
 
@@ -161,46 +160,44 @@ function loadHostUtils() {
 }
 
 /** 提取宿主多模态相关纯函数（parseProviderRef / resolveProviderName / resolveProvider /
- *  enumerateModels 及依赖 / createLimiter 并发限制器）。 */
-function loadVisionUtils() {
+ *  modelSupportsImage / assertModelSupportsImage / enumerateModels / createLimiter）。
+ *  currentModelOf 为私有函数，由调用方注入桩以验证“未配置时默认当前会话模型”。 */
+function loadVisionUtils(currentModelOfStub) {
     const anchors = ['function parseProviderRef', 'function resolveProviderName', 'async function resolveProvider',
+        'async function modelSupportsImage', 'async function assertModelSupportsImage',
         'function extnameOfMedia', 'const VISION_HINT_RE =', 'function catalogByNs', 'function looksVision',
         'async function enumerateModels', 'function createLimiter']
-    let scope = '(function(){'
+    let scope = '(function(currentModelOf){'
     for (const anchor of anchors) {
         const fn = extractFn(indexSrc, anchor)
         if (!fn) throw new Error('可提取 ' + anchor)
         scope += '\n' + fn
     }
-    scope += '\nreturn { parseProviderRef, resolveProviderName, resolveProvider, extnameOfMedia, enumerateModels, looksVision, createLimiter };\n})'
-    return eval('(' + scope + ')')()
+    scope += '\nreturn { parseProviderRef, resolveProviderName, resolveProvider, modelSupportsImage, assertModelSupportsImage, extnameOfMedia, enumerateModels, looksVision, createLimiter };\n})'
+    const factory = eval('(' + scope + ')')
+    return factory(currentModelOfStub || (() => undefined))
 }
 
-/** 提取聊天卡片相关纯函数（omnifileChatDefinition / extractFiles / hasFileCard / chatNode /
- *  isAppendSurfaceEvent / rebuildParsers）及它们依赖的 PARSE_RE 状态。
- *  依赖的常量与 util 通过工厂入参注入（避免 client 外部依赖）。 */
+/** 提取聊天卡片相关纯函数（omnifileChatDefinition / extractFilesAll / hasFileCard / chatNode /
+ *  isAppendSurfaceEvent）及它们依赖的模块级常量。依赖的常量与 util 通过工厂入参注入（避免 client 外部依赖）。 */
 function loadCardUtils() {
-    const anchors = ['function rebuildParsers', 'function extractFilesAll', 'function hasFileCard',
+    const anchors = ['function extractFilesAll', 'function hasFileCard',
         'function omnifileChatDefinition', 'function chatNode', 'function isAppendSurfaceEvent']
-    let scope = '(function(MARKER_PREFIX, MARKER_STATUS_OK, MARKER_STATUS_UNREADABLE, MARKER_STATUS_FAILED, KIND_DOC, KIND_OTHER, sourcePathOf){'
-    scope += '\nlet PARSE_RE = null;'
-    scope += '\nlet PARSE_MARKER_RE = null;'
-    scope += '\nconst IMG_SRC_PREFIX = "图片源文件：";'
-    scope += '\nconst IMG_SRC_RE = /图片源文件：\\s*([^\\r\\n]+)/g;'
-    scope += '\nconst MARKER_STATUS_GROUP = "(?:" + MARKER_STATUS_OK + "|" + MARKER_STATUS_UNREADABLE + "|" + MARKER_STATUS_FAILED + ")";'
+    let scope = '(function(SOURCE_REF){'
+    scope += '\nconst IMG_SRC_RE = new RegExp(SOURCE_REF + "\\s*([^\\r\\n]+)", "g");'
     scope += '\nconst SURFACE_EVENT_TYPES = new Set(["user/message","assistant/message","tool/result"]);'
     scope += '\nconst textOf = function (content) { return Array.isArray(content) ? content.filter(function (b) { return b && b.type === "text"; }).map(function (b) { return String(b.text || ""); }).join("\\n") : ""; };'
     scope += '\nconst basenameOf = function (p) { return String(p || "").split(/[\\\\/]/).pop() || ""; };'
+    scope += '\nconst escapeRegExp = function (text) { const special = "\\^$.*+?()[]{}|"; let out = ""; for (const c of String(text || "")) { if (special.indexOf(c) >= 0) out += "\\\\"; out += c } return out; };'
     for (const anchor of anchors) {
         const fn = extractFn(clientSrc, anchor)
         if (!fn) throw new Error('可提取 ' + anchor)
         scope += '\n' + fn
     }
-    scope += '\nrebuildParsers();'
     scope += '\nreturn { omnifileChatDefinition, extractFilesAll, hasFileCard, chatNode, isAppendSurfaceEvent };'
     scope += '\n})'
     const factory = eval('(' + scope + ')')
-    return factory(MARKER_PREFIX, MARKER_STATUS_OK, MARKER_STATUS_UNREADABLE, MARKER_STATUS_FAILED, KIND_DOC, KIND_OTHER, sourcePathOf)
+    return factory(SOURCE_REF)
 }
 
 export { ROOT, clientSrc, indexSrc, extractFn, el, els, textOf, bootClient, loadExtensionUtils, loadTextUtils, loadHostUtils, loadVisionUtils, loadCardUtils }
