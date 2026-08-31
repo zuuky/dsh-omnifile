@@ -1,17 +1,11 @@
 /**
- * 客户端样式（统一注入）：文件 dock/chip、发送等待进度行、上传按钮、拖拽遮罩、
+ * 客户端样式（统一注入）：文件 dock/chip、上传按钮、拖拽遮罩、
  * 聊天文件卡片（展开限高滚动）、marker 隐藏、设置面板。
  */
 
 export const css = [
-    /* ── file-intake：输入区 dock / chip / sendwait / 上传按钮 / 拖拽遮罩 ── */
+    /* ── file-intake：输入区 dock / chip / 上传按钮 / 拖拽遮罩 ── */
     '.omnifile-dock{box-sizing:border-box;width:100%;max-width:var(--dsh-composer-card-max-width,960px);margin:0 auto;display:flex;flex-wrap:wrap;gap:6px;padding:2px 4px;}',
-    '.omnifile-sendwait{box-sizing:border-box;width:100%;display:flex;align-items:center;gap:8px;padding:8px 12px;border:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.12));border-radius:10px;background:var(--dsw-specific-tip,rgba(128,128,128,.08));font-size:12px;line-height:1.6;color:var(--dsw-alias-label-secondary,#666);}',
-    '.omnifile-sendwait-icon{flex:none;font-size:13px;line-height:1;}',
-    '.omnifile-sendwait-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:auto;}',
-    '.omnifile-sendwait-cancel{flex:none;padding:2px 8px;border:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.12));border-radius:6px;background:transparent;color:var(--dsw-alias-state-error-primary,#d03050);font-size:12px;line-height:1.6;cursor:pointer;}',
-    '.omnifile-sendwait-cancel:hover{background:var(--dsw-specific-tip,rgba(128,128,128,.12));}',
-    '.omnifile-lockhint{box-sizing:border-box;width:100%;padding:6px 12px;border:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.12));border-radius:10px;background:var(--dsw-specific-tip,rgba(128,128,128,.08));font-size:12px;line-height:1.6;color:var(--dsw-alias-label-secondary,#666);margin-bottom:6px;}',
     '.omnifile-chip{box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;max-width:260px;height:30px;padding:0 6px 0 8px;border:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.12));border-radius:10px;background:var(--dsw-specific-tip,rgba(128,128,128,.08));font-size:12px;line-height:1;color:var(--dsw-alias-label-primary,#222);}',
     '.omnifile-chip[data-status="error"]{border-color:var(--dsw-alias-state-error-primary,#d03050);}',
     '.omnifile-chip-icon{flex:none;font-size:14px;line-height:1;}',
@@ -21,7 +15,6 @@ export const css = [
     '.omnifile-chip-remove:hover{color:var(--dsw-alias-label-primary,#222);background:rgba(0,0,0,.06);}',
     '.omnifile-chip[data-clickable="true"]{cursor:pointer;}',
     '.omnifile-chip[data-clickable="true"]:hover{background:rgba(0,0,0,.08);}',
-    '[data-input-backdrop] span[data-decoration="chip"]{cursor:pointer;}',
     '.omnifile-upload-btn{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;flex:none;border:none;border-radius:8px;background:transparent;color:var(--dsw-alias-label-secondary,#666);cursor:pointer;padding:0;}',
     '.omnifile-upload-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.06));}',
     '.omnifile-upload-btn:disabled{opacity:.5;cursor:default;}',
@@ -82,9 +75,6 @@ export const css = [
     '.omnifile-lightbox-close{flex:none;padding:2px 10px;border:none;border-radius:6px;background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.06));color:var(--dsw-alias-label-primary,#222);font-size:14px;cursor:pointer;}',
     '.omnifile-lightbox-img{max-width:100%;max-height:min(74vh,900px);object-fit:contain;border-radius:8px;}',
     '.omnifile-lightbox-empty{display:flex;align-items:center;justify-content:center;min-height:200px;color:var(--dsw-alias-label-tertiary,#888);font-size:13px;}',
-    '.omnifile-lightbox-open{display:flex;justify-content:flex-end;}',
-    '.omnifile-lightbox-openbtn{padding:6px 12px;border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.16));border-radius:8px;background:transparent;color:var(--dsw-alias-label-primary,#222);font-size:12px;cursor:pointer;}',
-    '.omnifile-lightbox-openbtn:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.06));}',
 ].join('')
 
 /** 安装样式（独立 <style> 标签，幂等）。 */

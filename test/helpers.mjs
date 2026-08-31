@@ -187,8 +187,8 @@ function loadCardUtils() {
     scope += '\nlet PARSE_MARKER_RE = null;'
     scope += '\nconst IMG_SRC_PREFIX = "图片源文件：";'
     scope += '\nconst IMG_SRC_RE = /图片源文件：\\s*([^\\r\\n]+)/g;'
+    scope += '\nconst MARKER_STATUS_GROUP = "(?:" + MARKER_STATUS_OK + "|" + MARKER_STATUS_UNREADABLE + "|" + MARKER_STATUS_FAILED + ")";'
     scope += '\nconst SURFACE_EVENT_TYPES = new Set(["user/message","assistant/message","tool/result"]);'
-    scope += '\nconst FILES_ANCHOR_OFFSET = -0.5;'
     scope += '\nconst textOf = function (content) { return Array.isArray(content) ? content.filter(function (b) { return b && b.type === "text"; }).map(function (b) { return String(b.text || ""); }).join("\\n") : ""; };'
     scope += '\nconst basenameOf = function (p) { return String(p || "").split(/[\\\\/]/).pop() || ""; };'
     for (const anchor of anchors) {

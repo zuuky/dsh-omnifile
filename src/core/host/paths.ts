@@ -4,10 +4,10 @@
 import fs from 'node:fs/promises'
 import { basename, join, resolve, sep } from 'node:path'
 import { messageOf } from '../index.js'
-import { nameCharLimit } from './config.js'
+import { NAME_CHAR_LIMIT } from './config.js'
 import { logger } from './logger.js'
 
-/** 无会话工作目录的错误文案（sessionCwd / agentCwd 共用）。 */
+/** 无会话工作目录的错误文案。 */
 const ERR_NO_CWD = '当前会话没有工作目录'
 
 /** 会话工作区 uploads 目录（文件落盘/图片落盘共用）。 */
@@ -23,22 +23,6 @@ function uploadsImagesDir(cwd: string): string {
 async function sessionCwd(ctx: any, sessionId: string): Promise<string> {
     const session = typeof sessionId === 'string' && sessionId !== '' ? ctx.sessions.get(sessionId) : undefined
     const cwd = session?.header?.cwd
-    if (typeof cwd !== 'string' || cwd === '') throw new Error(ERR_NO_CWD)
-    return cwd
-}
-
-/**
- * 从工具执行上下文解析当前会话工作目录。
- * DSH 的工具运行时把所属 agent 放在 exec.agent（ToolRunContext），
- * 会话 cwd 位于 exec.agent.session.header.cwd —— 这是官方推荐的获取方式；
- * 较旧的运行时可能把 session 直接挂在 exec 上，这里做兼容兜底。
- * 取不到时抛「当前会话没有工作目录」（与 sessionCwd 一致）。
- */
-function agentCwd(exec: any): string {
-    const cwd = exec?.agent?.session?.header?.cwd
-        ?? exec?.agent?.session?.cwd
-        ?? exec?.session?.header?.cwd
-        ?? exec?.cwd
     if (typeof cwd !== 'string' || cwd === '') throw new Error(ERR_NO_CWD)
     return cwd
 }
@@ -60,7 +44,7 @@ function sanitizeName(name: string): string {
         .trim()
         .replace(/[. ]+$/, '')
     if (cleaned === '' || cleaned === '.' || cleaned === '..') return 'file'
-    return cleaned.slice(0, nameCharLimit())
+    return cleaned.slice(0, NAME_CHAR_LIMIT)
 }
 
 /**
@@ -86,4 +70,4 @@ async function writeParsedMarkdown(cwd: string, sourcePath: string, markdown: st
     }
 }
 
-export { ERR_NO_CWD, uploadsDir, uploadsImagesDir, sessionCwd, agentCwd, assertWorkspacePath, sanitizeName, parsedMarkdownPath, writeParsedMarkdown }
+export { uploadsDir, uploadsImagesDir, sessionCwd, assertWorkspacePath, sanitizeName, parsedMarkdownPath, writeParsedMarkdown }

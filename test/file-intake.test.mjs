@@ -23,7 +23,7 @@ function bootWithSave() {
     const fetchStub = (url, init) => {
         const u = String(url || '')
         calls.push(String((init && init.method) || 'GET') + ' ' + u.split('?')[0])
-        if (u.includes('/api/omnifile/config')) return Promise.resolve({ json: async () => ({ ok: true, limits: { maxFileBytes: 52428800, maxBatchFiles: 20, progressPollMs: 40 } }) })
+        if (u.includes('/api/omnifile/config')) return Promise.resolve({ json: async () => ({ ok: true, limits: { maxFileBytes: 52428800, maxBatchFiles: 20 } }) })
         if (u.includes('/api/omnifile/save')) return Promise.resolve({ json: async () => ({ ok: true, path: 'C:/w/uploads/x.docx', name: 'x.docx', mime: 'docx', size: 1024, kind: 'doc' }) })
         return Promise.resolve({ json: async () => ({ ok: false }) })
     }

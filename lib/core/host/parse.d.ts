@@ -1,11 +1,3 @@
-/** 用 Python(PyMuPDF) 把 PDF 每页渲染为 PNG（anydoc 转不出文本或 pdfScan=force 时）。 */
-export declare function renderPdfPagesWithPymupdf(filePath: string, candidates?: string[]): Promise<Array<{
-    data: Buffer;
-    mediaType: string;
-    page: number;
-}>>;
-/** 判断 PDF 是否应走逐页渲染兜底：pdfScan=force 强制；auto 仅在提取不到文本/报错时。 */
-export declare function shouldScanPdfFallback(cfg: Record<string, any>, isPdf: boolean, mdLooksUnsupported: boolean): boolean;
 /**
  * 把 anydoc 的 Document 模型序列化为 Markdown。
  * 图片 inline 在原位置调用 onImage(assetId, alt)（返回描述文本）。

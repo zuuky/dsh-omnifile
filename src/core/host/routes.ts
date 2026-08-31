@@ -20,7 +20,7 @@ import { logger } from './logger.js'
 import { assertWorkspacePath, parsedMarkdownPath, sanitizeName, sessionCwd, uploadsDir, writeParsedMarkdown } from './paths.js'
 import { progressStore, setProgress, clearProgress } from './progress.js'
 import { processFile } from './parse.js'
-import { describeImageCached, resolveProvider } from './vision.js'
+import { describeImageCached } from './vision.js'
 import { enumerateModels } from './models.js'
 
 /** client 遥测落盘路径（绝对可见；插件 logger 不进 DSH 日志文件，故直接写临时 JSONL）。
@@ -298,7 +298,7 @@ export function registerRoutes(ctx: any, getConfig: () => Record<string, any>): 
     ctx.effect(() => webServer.register({
         kind: 'exact',
         path: '/api/omnifile/config',
-        handler: async (req: any, res: any) => {
+        handler: async (res: any) => {
             try {
                 const cfg = getConfig()
                 return writeJson(res, 200, {
@@ -307,7 +307,6 @@ export function registerRoutes(ctx: any, getConfig: () => Record<string, any>): 
                     limits: {
                         maxFileBytes: Math.max(1, Number(cfg.maxFileBytes) || MAX_SAVE_FALLBACK_BYTES),
                         maxBatchFiles: Math.max(1, Number(cfg.maxBatchFiles) || 20),
-                        progressPollMs: Math.max(50, Number(cfg.progressPollMs) || 400),
                     },
                 })
             } catch (error) {
@@ -321,7 +320,7 @@ export function registerRoutes(ctx: any, getConfig: () => Record<string, any>): 
     ctx.effect(() => webServer.register({
         kind: 'exact',
         path: '/api/omnifile/models',
-        handler: async (req: any, res: any) => {
+        handler: async (res: any) => {
             try {
                 const providers = await enumerateModels(ctx)
                 return writeJson(res, 200, { ok: true, providers })

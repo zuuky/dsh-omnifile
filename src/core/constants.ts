@@ -9,6 +9,9 @@ export const NAMESPACE = 'omnifile'
 /** 输入引用源名称（@ 文件选择器 / 序列化的 source 名）。 */
 export const SOURCE = '文件'
 
+/** 输入引用前缀（serialize / 卡片识别共用：「文件：」）。 */
+export const SOURCE_REF = SOURCE + '：'
+
 /** 文件类别（宿主 fileKind 与客户端卡片/kinds 共用）。 */
 export const KIND_IMAGE = 'image'
 export const KIND_DOC = 'doc'
@@ -27,5 +30,4 @@ export const MARKER_PREFIX = '解析后保存路径：'
 export const MARKER_STATUS_OK = '完整内容见上方文件卡片，可点击展开'
 export const MARKER_STATUS_UNREADABLE = '无法按文本读取'
 export const MARKER_STATUS_FAILED = '解析失败'
-export const MARKER_UNKNOWN = '未知原因'
 export const MARKER_SOURCE_TAG = '源文件：'

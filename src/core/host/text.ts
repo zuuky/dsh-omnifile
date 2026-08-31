@@ -158,7 +158,7 @@ function isBinaryish(bytes: Uint8Array, decoded?: string): boolean {
  * 解析纯文本格式（json/txt/md/html/shtml）：直接解码为文字，不经过 anydoc。
  * JSON 尝试美化；HTML 剥标签。全文保留不截断。
  */
-async function processText(ctx: any, cfg: Record<string, any>, cwd: string, filePath: string, fileName: string): Promise<{ markdown: string; images: never[]; truncated: boolean }> {
+async function processText(filePath: string, fileName: string): Promise<{ markdown: string; images: never[]; truncated: boolean }> {
     const bytes = await fs.readFile(filePath)
     const ext = extname(fileName || filePath).toLowerCase()
     let raw = decodeText(bytes)
@@ -171,8 +171,7 @@ async function processText(ctx: any, cfg: Record<string, any>, cwd: string, file
             raw = JSON.stringify(parsed, null, 2)
         } catch { /* 非严格 JSON 保持原样 */ }
     } else if (ext === '.html' || ext === '.shtml') {
-        raw = htmlToText(raw)
-        if (raw === '') raw = decodeText(bytes)
+        raw = htmlToText(raw) || raw
     }
     return { markdown: raw, images: [], truncated: false }
 }

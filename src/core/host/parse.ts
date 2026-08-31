@@ -19,7 +19,6 @@ import { messageOf } from '../index.js'
 import { DEFAULT_DESCRIBE_PROMPT } from './config.js'
 import { extnameOfMedia, describeImageCached } from './vision.js'
 import { sanitizeName, uploadsImagesDir } from './paths.js'
-import { createLimiter } from './limiter.js'
 import { logger } from './logger.js'
 import { processText } from './text.js'
 
@@ -48,7 +47,7 @@ function resolvePythonCandidates(cfg: Record<string, any>): string[] {
 }
 
 /** 用 Python(PyMuPDF) 把 PDF 每页渲染为 PNG（anydoc 转不出文本或 pdfScan=force 时）。 */
-export async function renderPdfPagesWithPymupdf(
+async function renderPdfPagesWithPymupdf(
     filePath: string,
     candidates?: string[],
 ): Promise<Array<{ data: Buffer; mediaType: string; page: number }>> {
@@ -143,7 +142,7 @@ export async function renderPdfPagesWithPymupdf(
 }
 
 /** 判断 PDF 是否应走逐页渲染兜底：pdfScan=force 强制；auto 仅在提取不到文本/报错时。 */
-export function shouldScanPdfFallback(cfg: Record<string, any>, isPdf: boolean, mdLooksUnsupported: boolean): boolean {
+function shouldScanPdfFallback(cfg: Record<string, any>, isPdf: boolean, mdLooksUnsupported: boolean): boolean {
     if (!isPdf) return false
     const mode = String(cfg.pdfScan || 'auto').toLowerCase()
     if (mode === 'force') return true
@@ -182,10 +181,6 @@ function inlineText(inline: any): string {
         default:
             return ''
     }
-}
-
-function inlineList(inlines: any): string {
-    return (Array.isArray(inlines) ? inlines : []).map(inlineText).join('')
 }
 
 /**
@@ -339,7 +334,7 @@ export async function processFile(
     }
     if (kind === 'text') {
         onProgress?.({ stage: 'text', detail: '正在读取文本文件...', done: 0, total: 1 })
-        const result = await processText(ctx, cfg, cwd, filePath, basename(filePath))
+        const result = await processText(filePath, basename(filePath))
         onProgress?.({ stage: 'text', detail: '读取完成', done: 1, total: 1 })
         return { markdown: result.markdown, images: [] }
     }
@@ -349,7 +344,7 @@ export async function processFile(
     /* 未知格式：按文本读取；读不了返回错误（由调用方记录为“无法按文本读取”）。 */
     onProgress?.({ stage: 'text', detail: '正在解析文件...', done: 0, total: 1 })
     try {
-        const result = await processText(ctx, cfg, cwd, filePath, basename(filePath))
+        const result = await processText(filePath, basename(filePath))
         onProgress?.({ stage: 'text', detail: '解析完成', done: 1, total: 1 })
         return { markdown: result.markdown, images: [], textError: '未知格式，已按文本读取。' }
     } catch (error) {
@@ -409,7 +404,6 @@ async function processDocument(
                 const pages = await renderPdfPagesWithPymupdf(filePath, resolvePythonCandidates(cfg))
                 if (pages.length > 0) {
                     onProgress?.({ stage: 'image', detail: '正在识别扫描页 0/' + pages.length + '...', done: 0, total: pages.length })
-                    const limit = createLimiter(cfg.concurrency || 10)
                     const results = new Array(pages.length)
                     await Promise.all(pages.map(async (img, index) => {
                         try {
@@ -420,7 +414,7 @@ async function processDocument(
                             await fs.mkdir(imagesDir, { recursive: true })
                             await fs.writeFile(assetPath, img.data)
                             onProgress?.({ stage: 'image', detail: '识别扫描页 ' + (index + 1) + '/' + pages.length, done: index + 1, total: pages.length })
-                            const description = await limit(() => describeImageCached(ctx, cfg, assetPath, cfg.describePrompt || DEFAULT_DESCRIBE_PROMPT))
+                            const description = await describeImageCached(ctx, cfg, assetPath, cfg.describePrompt || DEFAULT_DESCRIBE_PROMPT)
                             results[index] = { path: assetPath, name: basename(assetPath), mediaType: img.mediaType, description, pdfPage: img.page }
                         } catch (error) {
                             logger.warn('scan page OCR failed', { file: fileName, page: index + 1, error: messageOf(error) })
@@ -442,7 +436,6 @@ async function processDocument(
 
     /* ── 3) 非 PDF 带内嵌图片：按位置组装（并发识别 + inline 原位替换） ── */
     if (!isPdf && document !== null && assets.length > 0) {
-        const limit = createLimiter(cfg.concurrency || 10)
         const assetPaths = new Map<number, { path: string; mediaType: string }>()
         const rawAssets = Array.isArray(document.assets) ? document.assets : []
         for (let index = 0; index < rawAssets.length; index++) {
@@ -463,7 +456,7 @@ async function processDocument(
             try {
                 doneCount += 1
                 onProgress?.({ stage: 'image', detail: '识别内嵌图片 ' + doneCount + '/' + assetPaths.size, done: doneCount, total: Math.max(1, assetPaths.size) })
-                const description = await limit(() => describeImageCached(ctx, cfg, info.path, cfg.describePrompt || DEFAULT_DESCRIBE_PROMPT))
+                const description = await describeImageCached(ctx, cfg, info.path, cfg.describePrompt || DEFAULT_DESCRIBE_PROMPT)
                 results.set(index, description)
             } catch (error) {
                 logger.warn('embedded image OCR failed', { file: fileName, index, error: messageOf(error) })

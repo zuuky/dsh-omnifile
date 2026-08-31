@@ -26,7 +26,7 @@ declare function isBinaryish(bytes: Uint8Array, decoded?: string): boolean;
  * 解析纯文本格式（json/txt/md/html/shtml）：直接解码为文字，不经过 anydoc。
  * JSON 尝试美化；HTML 剥标签。全文保留不截断。
  */
-declare function processText(ctx: any, cfg: Record<string, any>, cwd: string, filePath: string, fileName: string): Promise<{
+declare function processText(filePath: string, fileName: string): Promise<{
     markdown: string;
     images: never[];
     truncated: boolean;

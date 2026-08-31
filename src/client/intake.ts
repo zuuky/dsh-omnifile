@@ -1,10 +1,10 @@
 /**
- * 客户端文件接入：上传按钮 + 输入区 dock（文件 chip + 进度）+ 全局拖拽/粘贴捕获
+ * 客户端文件接入：上传按钮 + 输入区 dock（文件 chip）+ 全局拖拽/粘贴捕获
  * + 本插件引用 chip 的 inputTriggers codec（提交期被官方 await）。
  */
 import * as React from 'react'
 import { SOURCE } from '../core/index.js'
-import { useStore, iconFor, collectFiles, humanBytes } from '../core/client/util.js'
+import { useStore, iconFor, collectFiles } from '../core/client/util.js'
 import { logger } from '../core/client/logger.js'
 import { OmnifileController } from './controller.js'
 
@@ -16,7 +16,6 @@ function OmnifileDock(props: any): any {
     const controller = props.controller as OmnifileController
     useStore(controller)
     const occurrences = ((props.input && props.input.occurrences) || []).filter((o: any) => o && o.source === SOURCE)
-    const sessionId = props.sessionId
     if (occurrences.length === 0) return null
     const locked = !!(props.input && props.input.phase !== 'plain')
     return React.createElement('div', { className: 'omnifile-dock', role: 'status', 'aria-label': '已附加文件' },
@@ -167,7 +166,7 @@ function registerFileCodec(ctx: any, controller: OmnifileController): void {
             codec: {
                 clipboardText: (ref: string) => {
                     const record = controller.records.get(ref)
-                    return record ? '[文件: ' + record.name + ']' : '[文件]'
+                    return record ? '[' + SOURCE + ': ' + record.name + ']' : '[' + SOURCE + ']'
                 },
                 serialize: (ref: string, signal?: AbortSignal) => {
                     controller.report('info', 'codec-serialize-called', { ref })

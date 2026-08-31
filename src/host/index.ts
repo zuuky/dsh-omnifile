@@ -5,7 +5,7 @@
  * 不再注册任何模型工具（官方 read/read_image 已覆盖模型侧读文件）；不复用旧 feature 结构。
  */
 import {NAMESPACE} from '../core/index.js'
-import {Config, syncRunLimits} from '../core/host/config.js'
+import {Config} from '../core/host/config.js'
 import {bindHostLogger, getLogLevel, LOG_PREFIX, logger, syncLogLevel, unbindHostLogger} from '../core/host/logger.js'
 import {registerRoutes} from '../core/host/routes.js'
 import {registerOmnifileTool} from '../core/host/tools.js'
@@ -38,7 +38,6 @@ export function apply(ctx: any, config: Record<string, any> = {}): () => void {
         try { syncLogLevel(effective) } catch { /* 忽略 */ }
         return effective
     }
-    syncRunLimits(getConfig())
     bindHostLogger(ctx)
     logger.info('host loaded: namespace=' + NAMESPACE + ' logLevel=' + (getLogLevel() || 'warn'))
 

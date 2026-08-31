@@ -12,8 +12,9 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
 import { BlockAssembler, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { messageOf } from '../index.js'
-import { DEFAULT_DESCRIBE_PROMPT, DESCRIBE_SYSTEM, describeCacheLimit } from './config.js'
+import { DEFAULT_DESCRIBE_PROMPT, DESCRIBE_SYSTEM, DESCRIBE_CACHE_LIMIT } from './config.js'
 import { createLimiter } from './limiter.js'
+import { mimeFor } from './extensions.js'
 import { logger } from './logger.js'
 
 /* ═══════════════════════════════════════════════════════════════════
@@ -31,7 +32,7 @@ async function imageHash(imagePath: string): Promise<string | null> {
     const data = await fs.readFile(imagePath)
     const hash = createHash('sha256').update(data).digest('hex')
     imageHashCache.set(imagePath, { size: stat.size, mtimeMs: stat.mtimeMs, hash })
-    const limit = describeCacheLimit()
+    const limit = DESCRIBE_CACHE_LIMIT
     if (imageHashCache.size > limit * 2) {
         for (const key of imageHashCache.keys()) {
             imageHashCache.delete(key)
@@ -52,7 +53,7 @@ function describeCacheGet(key: string): string | undefined {
 function describeCacheSet(key: string, value: string): void {
     describeCache.delete(key)
     describeCache.set(key, { value })
-    if (describeCache.size > describeCacheLimit()) {
+    if (describeCache.size > DESCRIBE_CACHE_LIMIT) {
         const oldest = describeCache.keys().next().value
         if (oldest !== undefined) describeCache.delete(oldest)
     }
@@ -63,29 +64,22 @@ function describeCacheSet(key: string, value: string): void {
  * cfg.concurrency 排队执行；满员时等待，绝不拒绝。
  * ═══════════════════════════════════════════════════════════════════ */
 
-let describeActive = 0
-const describeWaiters: Array<() => void> = []
-async function withDescribeConcurrency<T>(cfg: Record<string, any>, task: () => Promise<T>): Promise<T> {
+let gate: ReturnType<typeof createLimiter> | undefined
+let gateLimit = 0
+
+/** 按 cfg.concurrency 复用的全局并发闸（满员排队等待，绝不拒绝）。 */
+function describeGate<T>(cfg: Record<string, any>, task: () => Promise<T>): Promise<T> {
     const limit = Math.max(1, Math.floor(Number(cfg.concurrency) || 10))
-    while (describeActive >= limit) {
-        await new Promise<void>((resolveWaiter) => { describeWaiters.push(resolveWaiter) })
+    if (gate === undefined || gateLimit !== limit) {
+        gate = createLimiter(limit)
+        gateLimit = limit
     }
-    describeActive += 1
-    try {
-        return await task()
-    } finally {
-        describeActive -= 1
-        const next = describeWaiters.shift()
-        if (next !== undefined) next()
-    }
+    return gate(task)
 }
 
 /* ═══════════════════════════════════════════════════════════════════
  * provider / model 解析（providerRef → {provider, model}）
  * ═══════════════════════════════════════════════════════════════════ */
-
-/** 模型 id/name 中常见的“视觉/多模态”特征关键字（用于 adapter 未声明能力时推断）。 */
-const VISION_HINT_RE = /(^|[-_.\s])(vision|vl|visual|omni|image|img|vlm|multimodal)([-_.\s]|$)/i
 
 /** providerRef → {provider, model}；无法解析返回 null。 */
 export function parseProviderRef(providerRef: string): { provider: string; model: string } | null {
@@ -122,22 +116,6 @@ export async function resolveProvider(ctx: any, cfg: Record<string, any>): Promi
     }
     const provider = resolveProviderName(ctx, ref) ?? parsed.provider
     return { provider, model: parsed.model }
-}
-
-/** 判断该 provider 是否支持图片输入（adapter 声明 inputModalities 时权威；否则按模型名特征推断）。 */
-export async function modelSupportsImage(ctx: any, provider: string, model: string): Promise<boolean | undefined> {
-    const llm = ctx.get('llm')
-    if (llm === undefined || typeof llm.resolveModelInfo !== 'function') return undefined
-    try {
-        const info = await llm.resolveModelInfo(provider, model)
-        if (Array.isArray(info?.inputModalities) && info.inputModalities.length > 0) {
-            return info.inputModalities.includes('image')
-        }
-        const haystack = String(info?.name ?? '') + ' ' + model
-        return VISION_HINT_RE.test(haystack)
-    } catch {
-        return undefined
-    }
 }
 
 /* ═══════════════════════════════════════════════════════════════════
@@ -207,7 +185,7 @@ export async function describeViaDirectHttp(
     const baseUrl = String(profile.baseURL).replace(/\/+$/, '')
     const endpoint = baseUrl + '/chat/completions'
     const data = await fs.readFile(imagePath)
-    const mime = mimeForMedia(imagePath)
+    const mime = mimeFor(imagePath)
     const finalPrompt = effectivePrompt(cfg, prompt)
     const body: Record<string, any> = {
         model: parsed.model,
@@ -279,7 +257,7 @@ export async function describeImage(
         throw new Error('LLM 服务不可用：无法调用多模态模型')
     }
     const data = await fs.readFile(imagePath)
-    const mime = mimeForMedia(imagePath)
+    const mime = mimeFor(imagePath)
     if (!ADMITTED_IMAGE_TYPES.has(mime)) {
         throw new Error('该图片格式（' + (mime || '未知') + '）不受附件库支持，识别失败（仅支持 PNG/JPEG/WebP/GIF）')
     }
@@ -378,26 +356,10 @@ export async function describeImageCached(
         return cached
     }
     logger.debug('describe cache MISS -> describe', { image: imagePath, hash: hash ? hash.slice(0, 8) : null, provider, model })
-    const text = await withDescribeConcurrency(cfg, () => describeImage(ctx, cfg, imagePath, finalPrompt, signal))
+    const text = await describeGate(cfg, () => describeImage(ctx, cfg, imagePath, finalPrompt, signal))
     describeCacheSet(key, text)
     logger.debug('describe cached', { image: imagePath, len: text.length })
     return text
 }
 
-/** 由文件路径推断 mediaType（仅图片场景使用；其余返回 application/octet-stream）。 */
-function mimeForMedia(path: string): string {
-    const ext = String(path).split('.').pop()?.toLowerCase() ?? ''
-    switch (ext) {
-        case 'png': return 'image/png'
-        case 'jpg':
-        case 'jpeg': return 'image/jpeg'
-        case 'webp': return 'image/webp'
-        case 'gif': return 'image/gif'
-        case 'bmp': return 'image/bmp'
-        case 'avif': return 'image/avif'
-        case 'svg': return 'image/svg+xml'
-        default: return 'application/octet-stream'
-    }
-}
 
-export { imageHashCache, describeCache, effectivePrompt }

@@ -12,12 +12,10 @@ export declare const MAX_REQUEST_BODY_BYTES: number;
 export declare const BASE64_INFLATE: number;
 /** /save 兜底的单文件上限（Config.maxFileBytes 缺省时使用）。 */
 export declare const MAX_SAVE_FALLBACK_BYTES: number;
-/** 当前生效的文件名最大长度（字符）。 */
-export declare function nameCharLimit(): number;
-/** 当前生效的识图缓存条数上限（LRU）。 */
-export declare function describeCacheLimit(): number;
-/** 把可配置上限同步到模块级可变常量（sanitizeName 与识图缓存宽度在配置变更后即时生效）。 */
-export declare function syncRunLimits(cfg: Record<string, any>): void;
+/** 文件名清洗后的最大长度（sanitizeName 截断用）。 */
+export declare const NAME_CHAR_LIMIT = 120;
+/** 多模态识图缓存条数上限（LRU）。 */
+export declare const DESCRIBE_CACHE_LIMIT = 300;
 export declare const Config: z<Schemastery.ObjectS<{
     providerRef: z<string, string>;
     describePrompt: z<string, string>;

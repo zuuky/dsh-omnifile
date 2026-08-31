@@ -22,26 +22,10 @@ export const BASE64_INFLATE = 4 / 3
 /** /save 兜底的单文件上限（Config.maxFileBytes 缺省时使用）。 */
 export const MAX_SAVE_FALLBACK_BYTES = 50 * 1024 * 1024
 
-/** 文件名清洗后的默认最大长度（sanitizeName 截断用，apply 时按 cfg.maxNameChars 覆盖）。 */
-let maxNameChars = 120
-/** 多模态识图缓存默认条数（apply 时按 cfg.describeCacheMax 覆盖）。 */
-let describeCacheMax = 300
-
-/** 当前生效的文件名最大长度（字符）。 */
-export function nameCharLimit(): number {
-    return maxNameChars
-}
-
-/** 当前生效的识图缓存条数上限（LRU）。 */
-export function describeCacheLimit(): number {
-    return describeCacheMax
-}
-
-/** 把可配置上限同步到模块级可变常量（sanitizeName 与识图缓存宽度在配置变更后即时生效）。 */
-export function syncRunLimits(cfg: Record<string, any>): void {
-    maxNameChars = Math.max(8, Number(cfg.maxNameChars) || 120)
-    describeCacheMax = Math.max(16, Number(cfg.describeCacheMax) || 300)
-}
+/** 文件名清洗后的最大长度（sanitizeName 截断用）。 */
+export const NAME_CHAR_LIMIT = 120
+/** 多模态识图缓存条数上限（LRU）。 */
+export const DESCRIBE_CACHE_LIMIT = 300
 
 /* 多模态模型配置：仅供「设置-模型」（模型配置页面）选择，不保存多份模型配置。
  * providerRef 是所选模型的唯一引用，格式为 <设置命名空间>/<提供商>/<模型id>（与枚举接口返回的 ref 一致）； */

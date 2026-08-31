@@ -2,20 +2,13 @@
  * 客户端通用工具函数。
  */
 import * as React from 'react'
-import {KIND_DOC, KIND_IMAGE, KIND_MEDIA, messageOf} from '../index.js'
+import { messageOf } from '../util.js'
+import { KIND_DOC, KIND_IMAGE, KIND_MEDIA } from '../index.js'
 
 /** 生成唯一 id（优先 crypto.randomUUID）。 */
 function id(): string {
     if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.randomUUID === 'function') return globalThis.crypto.randomUUID()
     return 'omnifile-' + Date.now() + '-' + Math.floor(Math.random() * 1e6)
-}
-
-/** 人类可读字节数。 */
-function humanBytes(bytes: number): string {
-    if (!Number.isFinite(bytes) || bytes <= 0) return ''
-    if (bytes < 1024) return bytes + ' B'
-    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB'
-    return (bytes / 1024 / 1024).toFixed(1) + ' MB'
 }
 
 /** 订阅 store：封装 useSyncExternalStore；优先 getSnapshot，兼容仅暴露 snapshot() 的旧 store。 */
@@ -44,11 +37,6 @@ function iconFor(kind: string, name: string): string {
     }
     if (kind === KIND_MEDIA) return '🎞'
     return '📝'
-}
-
-/** 是否图片文件（按 MIME type 判断）。 */
-function isImageFile(file: File): boolean {
-    return typeof file.type === 'string' && file.type.toLowerCase().startsWith('image/')
 }
 
 /** 从拖拽/粘贴事件数据收集文件。 */
@@ -109,4 +97,4 @@ function setPath(obj: any, segs: string[], val: any): any {
     return obj
 }
 
-export { id, humanBytes, messageOf, useStore, iconFor, isImageFile, collectFiles, textOf, basenameOf, escapeRegExp, setPath }
+export { id, messageOf, useStore, iconFor, collectFiles, textOf, basenameOf, escapeRegExp, setPath }

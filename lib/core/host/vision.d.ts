@@ -1,11 +1,3 @@
-declare const imageHashCache: Map<string, {
-    size: number;
-    mtimeMs: number;
-    hash: string;
-}>;
-declare const describeCache: Map<string, {
-    value: string;
-}>;
 /** providerRef → {provider, model}；无法解析返回 null。 */
 export declare function parseProviderRef(providerRef: string): {
     provider: string;
@@ -27,10 +19,6 @@ export declare function resolveProvider(ctx: any, cfg: Record<string, any>): Pro
     provider: string;
     model: string;
 }>;
-/** 判断该 provider 是否支持图片输入（adapter 声明 inputModalities 时权威；否则按模型名特征推断）。 */
-export declare function modelSupportsImage(ctx: any, provider: string, model: string): Promise<boolean | undefined>;
-/** 归一化发送给多模态模型的提示词：显式传入优先，否则用配置默认。 */
-declare function effectivePrompt(cfg: Record<string, any>, prompt?: string): string;
 /** mediaType → 扩展名（图片落盘用）。 */
 export declare function extnameOfMedia(mediaType: string): string;
 /**
@@ -49,4 +37,3 @@ export declare function describeImage(ctx: any, cfg: Record<string, any>, imageP
  * 带缓存的多模态识别：同一图片内容 + 同一提示词 + 同一 provider/model 时复用结果。
  */
 export declare function describeImageCached(ctx: any, cfg: Record<string, any>, imagePath: string, prompt?: string, signal?: AbortSignal): Promise<string>;
-export { imageHashCache, describeCache, effectivePrompt };

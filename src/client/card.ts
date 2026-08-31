@@ -12,6 +12,7 @@ import {
     MARKER_STATUS_FAILED,
     MARKER_STATUS_OK,
     MARKER_STATUS_UNREADABLE,
+    SOURCE_REF,
     sourcePathOf,
 } from '../core/index.js'
 import {basenameOf, escapeRegExp, iconFor, messageOf, textOf} from '../core/client/util.js'
@@ -21,7 +22,9 @@ import {logger} from '../core/client/logger.js'
 const LBL_OPEN_SOURCE = '本地预览'
 const LBL_EXPAND = '展开'
 const LBL_COLLAPSE = '收起'
-const FILES_ANCHOR_OFFSET = -0.5
+
+/** 文件卡片状态词（成功/不可读/失败）在正则里的分组。 */
+const MARKER_STATUS_GROUP = '(?:' + MARKER_STATUS_OK + '|' + MARKER_STATUS_UNREADABLE + '|' + MARKER_STATUS_FAILED + ')'
 
 /* ═══════════════════════════════════════════════════════════════════
  * marker 解析（与宿主 markerText 同形）
@@ -31,10 +34,8 @@ let PARSE_RE: RegExp | null = null
 let PARSE_MARKER_RE: RegExp | null = null
 
 function rebuildParsers(): void {
-    const statusGroup = '(?:' + MARKER_STATUS_OK + '|' + MARKER_STATUS_UNREADABLE
-        + '|' + MARKER_STATUS_FAILED + ')'
-    PARSE_RE = new RegExp(MARKER_PREFIX + '(.+?)（(' + statusGroup + '[^）]*)）', 'g')
-    PARSE_MARKER_RE = new RegExp(MARKER_PREFIX + '.+?（(' + statusGroup + '[^）]*)）')
+    PARSE_RE = new RegExp(MARKER_PREFIX + '(.+?)（(' + MARKER_STATUS_GROUP + '[^）]*)）', 'g')
+    PARSE_MARKER_RE = new RegExp(MARKER_PREFIX + '.+?（(' + MARKER_STATUS_GROUP + '[^）]*)）')
 }
 rebuildParsers()
 
@@ -76,8 +77,8 @@ function isAppendSurfaceEvent(event: any): boolean {
 }
 
 /** 文件引用 marker：`文件：<绝对路径>`（不提前解析；模型用 dshomnifile 工具按需解析）。 */
-const IMG_SRC_PREFIX = '文件：'
-const IMG_SRC_RE = /文件：\s*([^\r\n]+)/g
+const IMG_SRC_PREFIX = SOURCE_REF
+const IMG_SRC_RE = new RegExp(escapeRegExp(SOURCE_REF) + '\\s*([^\\r\\n]+)', 'g')
 
 /** 从消息正文提取展示用文件清单（新「文件：」引用 + 旧「解析后保存路径」marker 兼容）。 */
 function extractFilesAll(content: any): ParsedFile[] {
@@ -147,7 +148,7 @@ export function omnifileChatDefinition(report?: (tag: string, detail?: Record<st
                 return null
             }
         },
-        start: (context: any, match: any) => {
+        start: (_context: any, match: any) => {
             try {
                 const files = extractFilesAll(match.event.data.content)
                 if (files.length === 0) return null
@@ -387,12 +388,10 @@ function installMarkerHiding(ctx: any): void {
     const hideMarkerInText = (textNode: any) => {
         if (textNode.parentNode === null || insideHidden(textNode)) return
         const text = String(textNode.nodeValue || '')
-        if (text.indexOf(MARKER_PREFIX) < 0 && text.indexOf(IMG_SRC_PREFIX) < 0) return
-        const statusGroup = '(?:' + MARKER_STATUS_OK + '|' + MARKER_STATUS_UNREADABLE
-            + '|' + MARKER_STATUS_FAILED + ')'
+        if (text.indexOf(MARKER_PREFIX) < 0 && text.indexOf(SOURCE_REF) < 0) return
         const markerRe = new RegExp('(\\r?\\n)?' + escapeRegExp(MARKER_PREFIX)
-            + '(.+?)（(' + statusGroup + '[^）]*)）(\\r?\\n)?', 'g')
-        const imageRe = /(\r?\n)?文件：\s*[^\r\n]+(\r?\n)?/g
+            + '(.+?)（(' + MARKER_STATUS_GROUP + '[^）]*)）(\\r?\\n)?', 'g')
+        const imageRe = new RegExp('(\\r?\\n)?' + escapeRegExp(SOURCE_REF) + '\\s*[^\\r\\n]+(\\r?\\n)?', 'g')
         const ranges: Array<{ start: number; end: number }> = []
         let m: RegExpExecArray | null
         while ((m = markerRe.exec(text)) !== null) {
@@ -421,7 +420,7 @@ function installMarkerHiding(ctx: any): void {
     const scanNode = (root: any) => {
         if (root === null || root === undefined || root.nodeType !== 1) return
         if (insideHidden(root)) return
-        if (root.textContent === undefined || (root.textContent.indexOf(MARKER_PREFIX) < 0 && root.textContent.indexOf(IMG_SRC_PREFIX) < 0)) return
+        if (root.textContent === undefined || (root.textContent.indexOf(MARKER_PREFIX) < 0 && root.textContent.indexOf(SOURCE_REF) < 0)) return
         const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null)
         const hits: any[] = []
         for (let n = walker.nextNode(); n !== null; n = walker.nextNode()) {
@@ -433,7 +432,7 @@ function installMarkerHiding(ctx: any): void {
         for (const mutation of mutations) {
             for (const added of mutation.addedNodes) {
                 if (added.nodeType === 3) {
-                    if (added.nodeValue && (added.nodeValue.indexOf(MARKER_PREFIX) >= 0 || added.nodeValue.indexOf(IMG_SRC_PREFIX) >= 0)) hideMarkerInText(added)
+                    if (added.nodeValue && (added.nodeValue.indexOf(MARKER_PREFIX) >= 0 || added.nodeValue.indexOf(SOURCE_REF) >= 0)) hideMarkerInText(added)
                 } else if (added.nodeType === 1) {
                     scanNode(added)
                 }

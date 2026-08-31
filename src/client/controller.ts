@@ -5,20 +5,14 @@
  * serialize 只返回「文件：<绝对路径>」引用；不提前解析、不锁定/干预发送——模型按需调用
  * dshomnifile 工具解析（图片带问题多模态 / 文档 anydoc / 二进制忽略）。
  */
-import {
-    KIND_DOC,
-    KIND_IMAGE,
-    KIND_TEXT,
-    SOURCE
-} from '../core/index.js'
-import {id, messageOf} from '../core/client/util.js'
-import {logger, setLogLevel} from '../core/client/logger.js'
+import { SOURCE, SOURCE_REF } from '../core/index.js'
+import { id, messageOf } from '../core/client/util.js'
+import { logger, setLogLevel } from '../core/client/logger.js'
 
-/* 与 shell 一致的 UI 文案/限额缺省值（启动时由 /api/omnifile/config 覆盖）。 */
+/** 与 shell 一致的 UI 限额缺省值（启动时由 /api/omnifile/config 覆盖）。 */
 const DEFAULT_LIMITS = {
     maxFileBytes: 50 * 1024 * 1024,
     maxBatchFiles: 20,
-    progressPollMs: 400,
 }
 
 /** 输入框内 chip 的显示标签最大长度（字符）。 */
@@ -60,16 +54,8 @@ interface OmnifileRecord {
     path?: string
     kind: string
     size: number
-    status: 'ready' | 'processing' | 'done' | 'error'
+    status: 'ready' | 'error'
     error?: string
-    progressDetail?: string
-    awaitingSend?: boolean
-    _waitNotified?: boolean
-    _processPromise?: Promise<any>
-    _result?: any
-    parsedPath?: string
-    _token?: string
-    _controller: AbortController
 }
 
 class OmnifileController {
@@ -78,8 +64,6 @@ class OmnifileController {
     listeners = new Set<() => void>()
     revision = 0
     _parsedCache = new Map<string, Promise<string>>()
-    _processRunning = 0
-    _processWaiters: Array<() => void> = []
     limits = Object.assign({}, DEFAULT_LIMITS)
 
     constructor(ctx: any) {
@@ -87,6 +71,7 @@ class OmnifileController {
         this.loadLimits()
     }
 
+    /** 启动时读取宿主生效配置（限额 / 日志级别）。 */
     loadLimits(): void {
         fetch('/api/omnifile/config')
             .then((res) => res.json())
@@ -94,19 +79,14 @@ class OmnifileController {
             .then((json: any) => {
                 if (json && json.ok === true) {
                     const limits = json.limits || {}
-                    const next: Record<string, number> = {}
-                    const mb = Number(limits.maxFileBytes)
-                    if (Number.isFinite(mb) && mb > 0) next.maxFileBytes = mb
-                    const batch = Number(limits.maxBatchFiles)
-                    if (Number.isFinite(batch) && batch > 0) next.maxBatchFiles = batch
-                    const poll = Number(limits.progressPollMs)
-                    if (Number.isFinite(poll) && poll > 0) next.progressPollMs = Math.max(50, poll)
-                    if (Object.keys(next).length > 0) this.limits = Object.assign({}, this.limits, next)
+                    const maxFileBytes = Number(limits.maxFileBytes)
+                    const maxBatchFiles = Number(limits.maxBatchFiles)
+                    if (Number.isFinite(maxFileBytes) && maxFileBytes > 0) this.limits.maxFileBytes = maxFileBytes
+                    if (Number.isFinite(maxBatchFiles) && maxBatchFiles > 0) this.limits.maxBatchFiles = maxBatchFiles
                 }
-                const cfg = json && json.config
-                const effLevel = cfg && (cfg.effectiveLogLevel || cfg.logLevel)
-                if (typeof effLevel === 'string' && effLevel !== '') {
-                    try { setLogLevel(effLevel) } catch { /* ignore */ }
+                const level = json && json.config && json.config.logLevel
+                if (typeof level === 'string' && level !== '') {
+                    try { setLogLevel(level) } catch { /* ignore */ }
                 }
             })
     }
@@ -116,7 +96,7 @@ class OmnifileController {
         return () => { this.listeners.delete(fn) }
     }
 
-    /** 遥测：把 client 链路关键事件上报宿主日志（/api/omnifile/log），排障定位用。 */
+    /** 遥测：把 client 链路关键事件上报宿主（/api/omnifile/log），排障定位用。 */
     report(level: 'info' | 'warn' | 'error', tag: string, detail?: Record<string, any>): void {
         try {
             if (typeof fetch !== 'function') return
@@ -228,7 +208,6 @@ class OmnifileController {
             kind: saved.kind || 'other',
             size: saved.size || file.size,
             status: 'ready',
-            _controller: new AbortController(),
         }
         this.records.set(ref, record)
         const span = this.frontInsertSpan(input)
@@ -276,49 +255,8 @@ class OmnifileController {
         if (refs.length > 0) this.focusComposer()
     }
 
-    /** 轮询宿主端处理进度，把实时阶段写入 chip 详情。 */
-    pollProgress(token: string, signal: AbortSignal | undefined, record: OmnifileRecord): () => void {
-        let stopped = false
-        const poll = () => {
-            if (stopped) return
-            fetch('/api/omnifile/status?token=' + encodeURIComponent(token), { signal: signal || undefined })
-                .then((res) => res.json())
-                .catch(() => ({}))
-                .then((json: any) => {
-                    if (stopped) return
-                    const p = json && json.progress
-                    if (p && typeof p.detail === 'string' && p.detail !== '') record.progressDetail = p.detail
-                    else if (p && typeof p.stage === 'string' && p.stage !== '') record.progressDetail = p.stage
-                    this.changed()
-                })
-        }
-        const timer = setInterval(poll, this.limits.progressPollMs || DEFAULT_LIMITS.progressPollMs)
-        poll()
-        return () => { stopped = true; clearInterval(timer) }
-    }
-
-    /** 客户端 /process 并发闸：满员时排队等待（先到先出），绝不拒绝。 */
-    _processGate(task: () => Promise<any>): Promise<any> {
-        const PROCESS_CONCURRENCY = 3
-        const run = (): Promise<any> => {
-            this._processRunning += 1
-            return task().finally(() => {
-                this._processRunning -= 1
-                const next = this._processWaiters.shift()
-                if (next !== undefined) next()
-            })
-        }
-        if (this._processRunning >= PROCESS_CONCURRENCY) {
-            return new Promise((resolve) => { this._processWaiters.push(() => { run().then(resolve, resolve) }) })
-        }
-        return run()
-    }
-
-    /** 发送期序列化 codec：官方提交期并行 await 本文件及同会话其余文件全部解析完成。
-     *  交互语义（与用户要求一致）：
-     *   - 首次进入（无进行中意图）：挂起等待该会话全部文件解析完成 → 完成后返回 marker → 官方自动发送。
-     *   - 等待期间再次触发（新提交 signal）：取消上一个意图（不发送、草稿由官方还原），本次拒绝并提示。 */
-    async serialize(ref: string, signal?: AbortSignal): Promise<string> {
+    /** 发送期序列化 codec：返回「文件：<绝对路径>」引用（模型据此按需解析）。 */
+    async serialize(ref: string, _signal?: AbortSignal): Promise<string> {
         const record = this.records.get(ref)
         if (record === undefined) {
             /* chip 还在输入框但记录丢失（如页面重载后旧 chip 被还原）：返回空会让消息少了文件标记，
@@ -327,10 +265,10 @@ class OmnifileController {
             return ''
         }
         this.report('info', 'send-ref', { ref, sessionId: record.sessionId, kind: record.kind, name: String(record.name || '').slice(0, 24) })
-        return '文件：' + (record.path || record.name) + '\n'
+        return SOURCE_REF + (record.path || record.name) + '\n'
     }
 
-    /** 移除 chip：删草稿 DETECT 区间 + 清除记录 + 取消解析。 */
+    /** 移除 chip：删草稿 DETECT 区间 + 清除记录。 */
     remove(sessionId: string, occurrence: any): void {
         const input = this.inputFor(sessionId)
         if (input === undefined) return
@@ -341,17 +279,6 @@ class OmnifileController {
         if (target === undefined) return
         const accepted = input.insertText('', { start: target.start, end: target.end, draftRev: snapshot.draftRev })
         if (!accepted) return
-        const record = this.records.get(occurrence.ref)
-        if (record) {
-            try { record._controller.abort() } catch { /* ignore */ }
-            /* 若有进行中的 /process：通知宿主取消。 */
-            if (typeof record._token === 'string' && record._token !== '') {
-                fetch('/api/omnifile/cancel', {
-                    method: 'POST', headers: { 'content-type': 'application/json' },
-                    body: JSON.stringify({ token: record._token }),
-                }).catch(() => {})
-            }
-        }
         this.records.delete(occurrence.ref)
         this.changed()
     }
@@ -382,5 +309,4 @@ class OmnifileController {
     }
 }
 
-export type { OmnifileRecord }
-export { OmnifileController, SOURCE, KIND_IMAGE, KIND_DOC, KIND_TEXT, DEFAULT_LIMITS }
+export { OmnifileController }
