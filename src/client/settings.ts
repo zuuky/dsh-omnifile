@@ -3,9 +3,9 @@
  * 以及少量识图/上传参数。通过 settings.section 槽位 + settingsScope.bind 读写。
  */
 import * as React from 'react'
-import { NAMESPACE } from '../core/index.js'
-import { useStore, setPath } from '../core/client/util.js'
-import { logger } from '../core/client/logger.js'
+import {NAMESPACE} from '../core/index.js'
+import {setPath, useStore} from '../core/client/util.js'
+import {logger} from '../core/client/logger.js'
 
 function OmnifileSettings(props: any): any {
     const scope = props.scope
@@ -118,7 +118,7 @@ function OmnifileSettings(props: any): any {
         ]),
         React.createElement('hr', { className: 'omnifile-cfg-divider' }),
         React.createElement('div', { className: 'omnifile-cfg-group' }, [
-            React.createElement('span', { className: 'omnifile-cfg-label', title: '发送给多模态模型识图时的固定提问（可含换行）', }, '识图提示词'),
+            React.createElement('span', { className: 'omnifile-cfg-label', title: '发送给多模态模型识图时的固定提问', }, '识图提示词'),
             React.createElement('textarea', {
                 className: 'omnifile-cfg-text',
                 rows: 2,

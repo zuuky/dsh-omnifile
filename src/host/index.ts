@@ -4,10 +4,10 @@
  * 职责：注册设置命名空间（settings）+ 装配统一 /api/omnifile/* 路由。
  * 不再注册任何模型工具（官方 read/read_image 已覆盖模型侧读文件）；不复用旧 feature 结构。
  */
-import { NAMESPACE } from '../core/index.js'
-import { Config, syncRunLimits } from '../core/host/config.js'
-import { LOG_PREFIX, bindHostLogger, getLogLevel, logger, syncLogLevel, unbindHostLogger } from '../core/host/logger.js'
-import { registerRoutes } from '../core/host/routes.js'
+import {NAMESPACE} from '../core/index.js'
+import {Config, syncRunLimits} from '../core/host/config.js'
+import {bindHostLogger, getLogLevel, LOG_PREFIX, logger, syncLogLevel, unbindHostLogger} from '../core/host/logger.js'
+import {registerRoutes} from '../core/host/routes.js'
 
 export const name = 'dsh-omnifile'
 /* sessions 必须注入：/save、/process、/parsed、/open 的 handler 经 sessionCwd 访问

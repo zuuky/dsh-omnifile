@@ -9,7 +9,7 @@ import { logger } from '../core/client/logger.js'
 import { OmnifileController } from './controller.js'
 
 const LBL_ADD_FILES = '添加本地文件（可多选，支持拖拽/粘贴）'
-const LBL_OPEN = '（点击用本地软件打开预览）'
+const LBL_OPEN = '（本地预览）'
 
 /** 输入区 dock：文件 chip（图标+文件名+状态+×）+ 发送等待进度行。 */
 function OmnifileDock(props: any): any {

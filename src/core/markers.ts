@@ -2,7 +2,11 @@
  * 「解析后保存路径」消息标记的组装与解析（双端共用）。
  */
 import {
-    MARKER_PREFIX, MARKER_STATUS_OK, MARKER_STATUS_UNREADABLE, MARKER_STATUS_FAILED, MARKER_SOURCE_TAG,
+    MARKER_PREFIX,
+    MARKER_SOURCE_TAG,
+    MARKER_STATUS_FAILED,
+    MARKER_STATUS_OK,
+    MARKER_STATUS_UNREADABLE,
 } from './constants.js'
 
 export interface MarkerOptions {

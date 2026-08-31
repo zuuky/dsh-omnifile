@@ -1,6 +1,6 @@
 {
   "name": "dsh-omnifile",
-  "version": "0.1.0",
+  "version": "0.1.2-alpha.1",
   "description": "DSH 文件适配插件（面向 DSH 0.1.2-alpha.1）：拖拽/粘贴/点击本地文件上传，任意文件解析为 Markdown——图片/文档内嵌图片/扫描 PDF 交给配置的多模态模型识别（内容哈希缓存 + 并发），anydoc 解析文档并按原位置组装内嵌图片；解析期间输入框上方显示进度、点击文件名本地预览、全部解析完才允许发送（支持取消）；发送后聊天气泡上方文件卡片可展开查看 md、📂 打开源文件。仅文件与图片逻辑，识别走官方 ctx.llm.stream，不注册任何工具。",
   "type": "module",
   "main": "lib/index.js",

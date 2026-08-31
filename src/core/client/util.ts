@@ -2,7 +2,7 @@
  * 客户端通用工具函数。
  */
 import * as React from 'react'
-import { KIND_IMAGE, KIND_DOC, KIND_MEDIA, messageOf } from '../index.js'
+import {KIND_DOC, KIND_IMAGE, KIND_MEDIA, messageOf} from '../index.js'
 
 /** 生成唯一 id（优先 crypto.randomUUID）。 */
 function id(): string {

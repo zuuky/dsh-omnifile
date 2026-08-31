@@ -5,9 +5,18 @@
  * 解析成 md（图片走配置的多模态模型）→ 发送时 serialize 等待完成并返回 marker 标记。
  * 因此「全部解析完才允许发送」由官方 codec.serialize 的 Promise.all 天然保证。
  */
-import { SOURCE, KIND_IMAGE, KIND_DOC, KIND_TEXT, MARKER_STATUS_OK, MARKER_STATUS_UNREADABLE, MARKER_STATUS_FAILED, markerText } from '../core/index.js'
-import { id, messageOf, isImageFile, basenameOf } from '../core/client/util.js'
-import { logger, setLogLevel } from '../core/client/logger.js'
+import {
+    KIND_DOC,
+    KIND_IMAGE,
+    KIND_TEXT,
+    MARKER_STATUS_FAILED,
+    MARKER_STATUS_OK,
+    MARKER_STATUS_UNREADABLE,
+    markerText,
+    SOURCE
+} from '../core/index.js'
+import {id, messageOf} from '../core/client/util.js'
+import {logger, setLogLevel} from '../core/client/logger.js'
 
 /* 与 shell 一致的 UI 文案/限额缺省值（启动时由 /api/omnifile/config 覆盖）。 */
 const DEFAULT_LIMITS = {

@@ -5,16 +5,22 @@
  */
 import * as React from 'react'
 import {
-    MARKER_PREFIX, MARKER_STATUS_OK, MARKER_STATUS_UNREADABLE, MARKER_STATUS_FAILED,
-    KIND_DOC, KIND_TEXT, KIND_OTHER, sourcePathOf,
+    KIND_DOC,
+    KIND_OTHER,
+    KIND_TEXT,
+    MARKER_PREFIX,
+    MARKER_STATUS_FAILED,
+    MARKER_STATUS_OK,
+    MARKER_STATUS_UNREADABLE,
+    sourcePathOf,
 } from '../core/index.js'
-import { basenameOf, textOf, iconFor, messageOf, escapeRegExp } from '../core/client/util.js'
-import { OmnifileController } from './controller.js'
-import { logger } from '../core/client/logger.js'
+import {basenameOf, escapeRegExp, iconFor, messageOf, textOf} from '../core/client/util.js'
+import {OmnifileController} from './controller.js'
+import {logger} from '../core/client/logger.js'
 
-const LBL_OPEN_SOURCE = '用本地默认程序打开源文件'
-const LBL_EXPAND = '展开解析结果'
-const LBL_COLLAPSE = '收起解析结果'
+const LBL_OPEN_SOURCE = '本地预览'
+const LBL_EXPAND = '展开'
+const LBL_COLLAPSE = '收起'
 const FILES_ANCHOR_OFFSET = -0.5
 
 /* ═══════════════════════════════════════════════════════════════════
@@ -253,7 +259,7 @@ function ImageBlock(props: any): any {
                 type: 'button',
                 className: 'omnifile-thumb-btn',
                 'aria-label': '预览图片：' + file.name,
-                title: '点击预览图片',
+                title: '点击预览',
                 onClick: (ev: any) => {
                     ev.stopPropagation()
                     props.onPreview({ file, url: mediaUrl })
