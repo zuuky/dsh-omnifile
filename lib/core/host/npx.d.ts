@@ -34,13 +34,3 @@ export declare function extractZip(filePath: string, outDir: string, opts?: {
     timeoutMs?: number;
     signal?: AbortSignal;
 }): Promise<void>;
-/**
- * pdf-to-png-converter：把 PDF 每页渲染为 PNG 写进 outDir，返回按页序排列的 PNG 绝对路径。
- * 输出文件命名为 <输入名>_page_<n>.png（pdfjs + @napi-rs/canvas，跨平台免编译，npx 可直接跑）。
- */
-export declare function renderPdfPages(filePath: string, outDir: string, opts?: {
-    timeoutMs?: number;
-    signal?: AbortSignal;
-    scale?: number;
-    cwd?: string;
-}): Promise<string[]>;

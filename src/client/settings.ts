@@ -119,13 +119,12 @@ function OmnifileSettings(props: any): any {
                 step: 1,
                 value: value.maxFileBytes === undefined || value.maxFileBytes === null
                     ? 50
-                    : Math.round(Number(value.maxFileBytes) / (1024 * 1024)),
+                    : Math.max(1, Math.floor(Number(value.maxFileBytes) || 50)),
                 onChange: (e: any) => {
                     const n = parseFloat(e.target.value)
-                    const mb = Number.isFinite(n) && n >= 1 ? Math.floor(n) : 50
-                    update(['maxFileBytes'], mb * 1024 * 1024)
+                    update(['maxFileBytes'], Number.isFinite(n) && n >= 1 ? Math.floor(n) : 50)
                 },
-            }), '单个上传文件大小上限，单位 MB（默认 50MB）；保存为字节数，代码中统一按字节比较'),
+            }), '单个上传文件大小上限，单位 MB（默认 50MB）'),
             field('单次上传文件数', numberInput('maxBatchFiles', 20, 1, 1, true), '一次拖拽/粘贴/多选加入的文件总数上限（图片也是文件）'),
         ]),
         React.createElement('hr', { className: 'omnifile-cfg-divider' }),

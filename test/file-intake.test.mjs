@@ -60,8 +60,9 @@ test('serialize：图片与文档统一返回「文件：」引用；未知引�
 test('上传：save → chip 上屏 → 不调用 /process、不设置任何排队/锁', async () => {
     const { b, calls } = bootWithSave()
     const input = b.fakeInput
-    const ref = await b.controller.addNonImage('s1', input, { name: 'x.docx', size: 1024 })
-    assert.ok(typeof ref === 'string' && ref !== '', '返回 ref')
+    const result = await b.controller.addNonImage('s1', input, { name: 'x.docx', size: 1024 })
+    assert.ok(typeof result.ref === 'string' && result.ref !== '', '返回 ref')
+    const ref = result.ref
     const rec = b.controller.records.get(ref)
     assert.equal(rec.kind, 'doc', 'kind=doc')
     assert.equal(rec.status, 'ready', '状态 ready（不解析，也无 done/processing）')

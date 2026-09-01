@@ -35,6 +35,12 @@ function openLocally(path: string): Promise<{ ok: boolean; error?: string }> {
     return Promise.resolve({ ok: true })
 }
 
+/** 单文件上限（MB→字节）：cfg.maxFileBytes 单位 MB（默认 50），输出字节用于比对。 */
+function maxFileBytesOf(cfg: Record<string, any>): number {
+    const bytes = Math.max(1, Number(cfg.maxFileBytes) || Math.round(MAX_SAVE_FALLBACK_BYTES / (1024 * 1024)))
+    return Math.round(bytes * 1024 * 1024)
+}
+
 /** 注册 /api/omnifile/* 路由。getConfig 由组合根注入（每次请求读取当前生效配置）。 */
 export function registerRoutes(ctx: any, getConfig: () => Record<string, any>): void {
     const webServer = ctx.get('webServer')
@@ -47,7 +53,7 @@ export function registerRoutes(ctx: any, getConfig: () => Record<string, any>): 
         handler: async (req: any, res: any) => {
             try {
                 const cfg = getConfig()
-                const maxFileBytes = Math.max(1, Number(cfg.maxFileBytes) || MAX_SAVE_FALLBACK_BYTES)
+                const maxFileBytes = maxFileBytesOf(cfg)
                 const maxBodyBytes = Math.ceil(maxFileBytes * BASE64_INFLATE) + 1024 * 1024
                 const body = await readJsonBody(req, maxBodyBytes)
                 const sessionId = typeof body.sessionId === 'string' ? body.sessionId : ''
@@ -129,7 +135,7 @@ export function registerRoutes(ctx: any, getConfig: () => Record<string, any>): 
                     ok: true,
                     config: cfg,
                     limits: {
-                        maxFileBytes: Math.max(1, Number(cfg.maxFileBytes) || MAX_SAVE_FALLBACK_BYTES),
+                        maxFileBytes: maxFileBytesOf(cfg),
                         maxBatchFiles: Math.max(1, Number(cfg.maxBatchFiles) || 20),
                     },
                 })

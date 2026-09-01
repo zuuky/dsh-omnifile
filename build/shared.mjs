@@ -14,11 +14,13 @@ export const HOST_EXTERNAL = [
     'node:path',
     'node:child_process',
     'node:url',
+    'node:module',
     '@deepseek-ai/schemastery',
     '@deepseek-ai/dsh-llm',
     '@deepseek-ai/dsh-tools',
     '@deepseek-ai/cordis',
     '@firecrawl/anydoc',
+    '@napi-rs/canvas',
 ]
 
 /** 客户端外部化清单：只在 DSH ModuleLoader 中 require 的模块 */

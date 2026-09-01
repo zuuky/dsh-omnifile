@@ -1,10 +1,11 @@
 /**
  * 统一文件解析管线（图片/文档/文本）。
  *
- *  - anydoc 与 PDF 分页渲染都通过 npx 子进程运行（@firecrawl/anydoc 转 Markdown、
- *    pdf-to-png-converter 渲染 PDF 页面为 PNG），不再打包 anydoc、不再依赖 python/pymupdf。
+ *  - anydoc 通过 npx 子进程运行（@firecrawl/anydoc 转 Markdown），不再打包 anydoc、
+ *    不再依赖 python/pymupdf；PDF 分页渲染为进程内 pdfjs-dist（见 ./pdfrender.ts，
+ *    配置了 wasmUrl，兼容 CCITT 传真 / JBIG2 扫描件）。
  *  - 图片：交给配置的多模态模型识别；文档：npx anydoc 提取 Markdown；
- *    扫描 PDF：npx 渲染每页 → 多模态逐页识别后按页序组装。
+ *    扫描 PDF：进程内渲染每页 → 多模态逐页识别后按页序组装。
  * 备注：anydoc CLI 只输出 Markdown 文本，文档内嵌图片在该输出中退化为 alt 占位文本（无法取回原图）。
  */
 import fs from 'node:fs/promises'
@@ -15,7 +16,8 @@ import { describeImageCached } from './vision.js'
 import { uploadsImagesDir } from './paths.js'
 import { logger } from './logger.js'
 import { processText } from './text.js'
-import { anydocToMarkdown, extractZip, renderPdfPages } from './npx.js'
+import { anydocToMarkdown, extractZip } from './npx.js'
+import { renderPdfPages } from './pdfrender.js'
 import { mimeFor } from './extensions.js'
 
 /** PDF 扫描页兜底策略：auto=仅当 anydoc 提取不到文本时逐页渲染识别；force=总是渲染逐页识别。 */

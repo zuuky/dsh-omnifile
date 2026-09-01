@@ -184,11 +184,17 @@ class OmnifileController {
         return { start, draftRev: snapshot.draftRev }
     }
 
-    async addNonImage(sessionId: string, input: any, file: File): Promise<string | null> {
+    /** 返回 { ref, message }：失败时 ref 为 null，message 为真实原因（不再吞成笼统提示）。 */
+    async addNonImage(
+        sessionId: string,
+        input: any,
+        file: File,
+    ): Promise<{ ref: string | null; message?: string }> {
         const saved = await this.saveOne(sessionId, file)
         if (!saved.ok) {
-            try { input.notify('error', saved.error || '') } catch { /* ignore */ }
-            return null
+            const message = saved.error || '文件未添加'
+            try { input.notify('error', message) } catch { /* ignore */ }
+            return { ref: null, message }
         }
         const ref = id()
         const record: OmnifileRecord = {
@@ -212,10 +218,10 @@ class OmnifileController {
         }, { start: span.start, end: span.start, draftRev: span.draftRev })
         if (!accepted) {
             this.records.delete(ref)
-            return null
+            return { ref: null, message: '「' + file.name + '」未能加入输入区（输入状态已变化，请重试）' }
         }
         this.changed()
-        return ref
+        return { ref }
     }
 
     /** 记录一个已在会话工作区的文件（@ 菜单选择，无需再上传）；返回引用 ref。 */
@@ -261,8 +267,8 @@ class OmnifileController {
         const refs: string[] = []
         const outcomes = await Promise.all(allowed.map(async (file) => {
             try {
-                const ref = await this.addNonImage(sessionId, input, file)
-                return { ok: ref !== null, ref }
+                const result = await this.addNonImage(sessionId, input, file)
+                return { ok: result.ref !== null, ref: result.ref, message: result.message }
             } catch (error) {
                 return { ok: false, message: '「' + file.name + '」添加失败：' + messageOf(error) }
             }

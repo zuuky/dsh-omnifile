@@ -65,17 +65,21 @@
       "platform": "web"
     }
   },
-  "dependencies": {},
+  "dependencies": {
+    "@firecrawl/anydoc": "0.1.9",
+    "@napi-rs/canvas": "1.0.8",
+    "pdfjs-dist": "6.2.108"
+  },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.1",
+    "@deepseek-ai/dsh-client-connection": "^0.1.2-alpha.1",
+    "@deepseek-ai/dsh-client-ui-conversation": "^0.1.2-alpha.1",
+    "@deepseek-ai/dsh-client-ui-renderer": "^0.1.2-alpha.1",
+    "@deepseek-ai/dsh-client-ui-settings": "^0.1.2-alpha.1",
     "@deepseek-ai/dsh-llm": "^0.1.2-alpha.1",
     "@deepseek-ai/dsh-tools": "^0.1.2-alpha.1",
     "@deepseek-ai/schemastery": "^3.18.1",
-    "react": "^18.3.1",
-    "@deepseek-ai/dsh-client-ui-renderer": "^0.1.2-alpha.1",
-    "@deepseek-ai/dsh-client-ui-conversation": "^0.1.2-alpha.1",
-    "@deepseek-ai/dsh-client-ui-settings": "^0.1.2-alpha.1",
-    "@deepseek-ai/dsh-client-connection": "^0.1.2-alpha.1"
+    "react": "^18.3.1"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/dsh-client-ui-renderer": {

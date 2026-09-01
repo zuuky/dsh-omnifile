@@ -16,24 +16,4 @@ export declare const MAX_SAVE_FALLBACK_BYTES: number;
 export declare const NAME_CHAR_LIMIT = 120;
 /** 多模态识图缓存条数上限（LRU）。 */
 export declare const DESCRIBE_CACHE_LIMIT = 300;
-export declare const Config: z<Schemastery.ObjectS<{
-    providerRef: z<string, string>;
-    describePrompt: z<string, string>;
-    timeoutMs: z<number, number>;
-    maxFileBytes: z<number, number>;
-    concurrency: z<number, number>;
-    maxTokens: z<number, number>;
-    maxBatchFiles: z<number, number>;
-    logLevel: z<string, string>;
-    pdfScan: z<string, string>;
-}>, Schemastery.ObjectT<{
-    providerRef: z<string, string>;
-    describePrompt: z<string, string>;
-    timeoutMs: z<number, number>;
-    maxFileBytes: z<number, number>;
-    concurrency: z<number, number>;
-    maxTokens: z<number, number>;
-    maxBatchFiles: z<number, number>;
-    logLevel: z<string, string>;
-    pdfScan: z<string, string>;
-}>>;
+export declare const Config: ReturnType<typeof z.object>;

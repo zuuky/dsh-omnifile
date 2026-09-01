@@ -5,7 +5,7 @@
  * 覆盖：
  *  - 多编码文本解码（UTF-8/16/32 BOM、无 BOM UTF-16、GB18030 回退、二进制检测）；
  *  - PDF 扫描页兜底策略（pdfScan auto/force）；
- *  - npx 工具参数构造（anydoc 文档解析、pdf-to-png-converter PDF 渲染）。
+ *  - npx 工具参数构造（anydoc 文档解析；PDF 渲染已从 npx 改为进程内 pdfjs-dist，见 pdfrender.ts）。
  * 实现从 lib/index.js（宿主 bundle）按源码提取纯函数。
  */
 import { test } from 'node:test'
@@ -59,12 +59,12 @@ test('shouldScanPdfFallback：auto=仅文本提取不出去扫描兜底；force=
     assert.equal(shouldScanPdfFallback({}, true, true), true, '缺省 auto')
 })
 
-/* ============ 3. npx 工具参数构造（doc/PDF 渲染统一走 npx） ============ */
+/* ============ 3. npx 工具参数构造（仅 anydoc / extract-zip 走 npx；PDF 渲染为进程内 pdfjs） ============ */
 test('npxArgs：npx -y <pkg> <args> 参数拼接', () => {
     const r = loadNpxArgs()
     assert.deepEqual(r(['@firecrawl/anydoc', 'a.pdf']), ['-y', '@firecrawl/anydoc', 'a.pdf'], 'anydoc 调用参数')
-    assert.deepEqual(r(['pdf-to-png-converter', 'x.pdf', '--output-folder', 'out']),
-        ['-y', 'pdf-to-png-converter', 'x.pdf', '--output-folder', 'out'], 'pdf 渲染调用参数')
+    assert.deepEqual(r(['extract-zip', 'a.docx', 'out']),
+        ['-y', 'extract-zip', 'a.docx', 'out'], 'extract-zip 调用参数')
 })
 
 /* ============ 4. 文档内嵌图片顺序（docxEmbeddedImageOrder / naturalCompare） ============ */

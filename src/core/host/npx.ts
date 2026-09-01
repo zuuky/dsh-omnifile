@@ -1,10 +1,9 @@
 /**
- * 外部工具统一走 npx 运行（anydoc 文档解析、pdf-to-png-converter PDF 分页渲染），
- * 不打包、不依赖本机预装；首次运行 npx 会自动拉取对应平台的包。
+ * 外部工具统一走 npx 运行（anydoc 文档解析、extract-zip 提取文档内嵌图片）。
+ * PDF 分页渲染不再走 npx（原先的 pdf-to-png-converter 缺失 wasmUrl 导致传真/扫描件渲染成白页），
+ * 已改为进程内 pdfjs-dist 渲染，见 ./pdfrender.ts。
  */
 import { spawn } from 'node:child_process'
-import { glob } from 'node:fs/promises'
-import { basename, extname, join } from 'node:path'
 
 export interface CliResult {
     code: number
@@ -111,46 +110,4 @@ export async function extractZip(
         signal: opts.signal,
         label: '解压文档提取图片',
     })
-}
-
-/**
- * pdf-to-png-converter：把 PDF 每页渲染为 PNG 写进 outDir，返回按页序排列的 PNG 绝对路径。
- * 输出文件命名为 <输入名>_page_<n>.png（pdfjs + @napi-rs/canvas，跨平台免编译，npx 可直接跑）。
- */
-export async function renderPdfPages(
-    filePath: string,
-    outDir: string,
-    opts: { timeoutMs?: number; signal?: AbortSignal; scale?: number; cwd?: string } = {},
-): Promise<string[]> {
-    const scale = Math.max(1, Number(opts.scale) || 2)
-    /* 部分页面失败也保留已渲染页：非 0 退出但产出 PNG 时接受，完全没有输出才抛错。 */
-    let renderError: unknown = undefined
-    try {
-        await npxRun([
-            'pdf-to-png-converter', filePath,
-            '--output-folder', outDir,
-            '--viewport-scale', String(scale),
-            '--process-pages-in-parallel',
-            '--silent',
-        ], {
-            timeoutMs: opts.timeoutMs,
-            signal: opts.signal,
-            cwd: opts.cwd,
-            label: 'PDF 转图片',
-        })
-    } catch (error) {
-        renderError = error
-    }
-    /* 收集 <basename>_page_<n>.png 并按页序排序。 */
-    const base = basename(filePath, extname(filePath))
-    const hits: Array<{ n: number; path: string }> = []
-    const searchDir = opts.cwd ? join(opts.cwd, outDir) : outDir
-    for await (const p of glob(join(searchDir, base + '_page_*.png'))) {
-        const m = /_page_(\d+)\.png$/i.exec(p)
-        const n = m === null ? -1 : Number(m[1])
-        hits.push({ n, path: p })
-    }
-    hits.sort((a, b) => a.n - b.n)
-    if (hits.length === 0 && renderError !== undefined) throw renderError
-    return hits.map((h) => h.path)
 }

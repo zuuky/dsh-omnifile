@@ -28,12 +28,14 @@ export const NAME_CHAR_LIMIT = 120
 export const DESCRIBE_CACHE_LIMIT = 300
 
 /* 多模态模型配置：仅供「设置-模型」（模型配置页面）选择，不保存多份模型配置。
- * providerRef 是所选模型的唯一引用，格式为 <设置命名空间>/<提供商>/<模型id>（与枚举接口返回的 ref 一致）； */
-export const Config = z.object({
+ * providerRef 是所选模型的唯一引用，格式为 <设置命名空间>/<提供商>/<模型id>（与枚举接口返回的 ref 一致）；
+ * 显式类型标注（ReturnType<typeof z.object>）：避免 d.ts 生成时把推断类型落到
+ * schemastery 的具体安装路径（TS2883），改为按包名引用，跨版本/包管理器可移植。 */
+export const Config: ReturnType<typeof z.object> = z.object({
     providerRef: z.string().default('').description('「设置-模型」中选择的多模态模型引用（<设置命名空间>/<提供商>/<模型id>）'),
     describePrompt: z.string().default(DEFAULT_DESCRIBE_PROMPT).description('发送给多模态模型识图时的固定提问'),
     timeoutMs: z.number().default(60000).description('单次多模态调用的超时（毫秒）'),
-    maxFileBytes: z.number().default(50 * 1024 * 1024).description('单个上传文件大小上限'),
+    maxFileBytes: z.number().default(50).description('单个上传文件大小上限（MB，默认 50MB，代码按字节转换）'),
     concurrency: z.number().default(10).description('调用多模态模型的并发数（默认 10）'),
     maxTokens: z.number().default(16384).description('多模态模型单次输出最大 token 数（默认 16384）'),
     maxBatchFiles: z.number().default(20).description('单次上传文件总数上限（图片也是文件；默认 20）'),
