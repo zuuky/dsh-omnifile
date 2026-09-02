@@ -49,13 +49,16 @@ test('isBinaryish：文本 vs 二进制（NUL 占比 / 控制字符占比）', (
 })
 
 /* ============ 2. PDF 扫描页兜底策略（pdfScan） ============ */
-test('shouldScanPdfFallback：auto=仅文本提取不出去扫描兜底；force=总是逐页识别', () => {
+test('shouldScanPdfFallback：auto=文本失败或含位图时扫描；force=总是逐页识别', () => {
     const { shouldScanPdfFallback } = loadHostUtils()
     assert.equal(shouldScanPdfFallback({ pdfScan: 'auto' }, true, true), true, 'auto + 文本失败 → 扫描')
-    assert.equal(shouldScanPdfFallback({ pdfScan: 'auto' }, true, false), false, 'auto + 文本成功 → 不扫描')
+    assert.equal(shouldScanPdfFallback({ pdfScan: 'auto' }, true, false), false, 'auto + 文本成功 + 无位图 → 不扫描')
+    assert.equal(shouldScanPdfFallback({ pdfScan: 'auto' }, true, false, true), true, 'auto + 文本成功 + 含位图（智能闸门）→ 扫描')
+    assert.equal(shouldScanPdfFallback({ pdfScan: 'auto' }, true, false, false), false, 'auto + 文本成功 + 无位图 → 不扫描')
     assert.equal(shouldScanPdfFallback({ pdfScan: 'force' }, true, true), true, 'force + 失败 → 扫描')
-    assert.equal(shouldScanPdfFallback({ pdfScan: 'force' }, true, false), true, 'force + 成功 → 仍扫描')
+    assert.equal(shouldScanPdfFallback({ pdfScan: 'force' }, true, false, false), true, 'force + 成功（无论位图）→ 仍扫描')
     assert.equal(shouldScanPdfFallback({ pdfScan: 'force' }, false, true), false, '非 PDF 不扫描')
+    assert.equal(shouldScanPdfFallback({ pdfScan: 'auto' }, false, false, true), false, 'auto + 非 PDF 不扫描')
     assert.equal(shouldScanPdfFallback({}, true, true), true, '缺省 auto')
 })
 

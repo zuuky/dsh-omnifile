@@ -1,5 +1,5 @@
-/** PDF 扫描页兜底策略：auto=仅当 anydoc 提取不到文本时逐页渲染识别；force=总是渲染逐页识别。 */
-declare function shouldScanPdfFallback(cfg: Record<string, any>, isPdf: boolean, mdLooksUnsupported: boolean): boolean;
+/** PDF 扫描页兜底策略：auto=anydoc 提取不到文本或页面含位图时逐页渲染识别；force=总是渲染逐页识别。 */
+declare function shouldScanPdfFallback(cfg: Record<string, any>, isPdf: boolean, mdLooksUnsupported: boolean, hasRasterImages?: boolean): boolean;
 /** 数值感知排序：image2.png 排在 image10.png 前（与 Office 媒体命名习惯一致）。 */
 declare function naturalCompare(a: string, b: string): number;
 /** docx：按 document.xml 中 <a:blip r:embed="rId…"> 的文档顺序返回媒体文件相对路径。 */

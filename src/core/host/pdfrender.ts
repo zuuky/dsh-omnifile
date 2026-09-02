@@ -116,19 +116,14 @@ async function renderOnePage(
     }
 }
 
-/**
- * 把 PDF 每页渲染为 PNG 写进 outDir，返回按页序排列的 PNG 绝对路径。
- * 输出命名 `<输入名>_page_<n>.png`，与早期 npx 方案保持一致。
- * 单页失败不拖垮整体：只要有产出页即成功；所有页都失败才抛错。
- */
-export async function renderPdfPages(
-    filePath: string,
-    outDir: string,
-    opts: RenderPdfPagesOptions = {},
-): Promise<string[]> {
-    const scale = Math.max(1, Number(opts.scale) || PDF_RENDER_DEFAULT_SCALE)
-    const timeoutMs = Math.max(0, Number(opts.timeoutMs) || 0)
+interface OpenedPdf {
+    pdfjs: any
+    doc: any
+    task: any
+}
 
+/** 读取并打开 PDF（统一 getDocument 配置：wasmUrl / cMapUrl / 标准字体目录），调用方负责 task.destroy()。 */
+async function openPdf(filePath: string, opts: RenderPdfPagesOptions): Promise<OpenedPdf> {
     const pdfjs = await loadPdfjs()
     const data = await fs.readFile(filePath)
     const root = pdfjsPackageRoot()
@@ -141,7 +136,23 @@ export async function renderPdfPages(
         verbosity: 0,
     })
     await failIfAborted(opts.signal)
-    const doc: any = await withTimeout(task.promise, timeoutMs)
+    const doc: any = await withTimeout(task.promise, Math.max(0, Number(opts.timeoutMs) || 0))
+    return { pdfjs, doc, task }
+}
+
+/**
+ * 把 PDF 每页渲染为 PNG 写进 outDir，返回按页序排列的 PNG 绝对路径。
+ * 输出命名 `<输入名>_page_<n>.png`，与早期 npx 方案保持一致。
+ * 单页失败不拖垮整体：只要有产出页即成功；所有页都失败才抛错。
+ */
+export async function renderPdfPages(
+    filePath: string,
+    outDir: string,
+    opts: RenderPdfPagesOptions = {},
+): Promise<string[]> {
+    const scale = Math.max(1, Number(opts.scale) || PDF_RENDER_DEFAULT_SCALE)
+    const timeoutMs = Math.max(0, Number(opts.timeoutMs) || 0)
+    const { pdfjs, doc, task } = await openPdf(filePath, opts)
     try {
         await fs.mkdir(outDir, { recursive: true })
         const base = path.basename(filePath, path.extname(filePath))
@@ -162,6 +173,42 @@ export async function renderPdfPages(
             throw new Error('PDF 渲染失败：所有页面均无法渲染' + (lastError !== undefined ? '（' + String(lastError) + '）' : ''))
         }
         return outPaths
+    } finally {
+        try { await task.destroy() } catch { /* 忽略清理失败 */ }
+    }
+}
+
+/**
+ * 检测 PDF 页面中是否含位图（外部图片 XObject / 内联图片 / JPEG 直通）。
+ * 智能闸门：anydoc 虽能提出文字，但只要页面含位图仍需走渲染+OCR 兜底，
+ * 避免图文混排或贴图内容被静默丢弃；纯矢量内容不计为位图。
+ * 命中即提前返回（不渲染、不生成像素）。
+ */
+export async function pdfHasRasterImages(
+    filePath: string,
+    opts: RenderPdfPagesOptions = {},
+): Promise<boolean> {
+    const { pdfjs, doc, task } = await openPdf(filePath, opts)
+    const { OPS } = pdfjs
+    try {
+        for (let n = 1; n <= doc.numPages; n++) {
+            await failIfAborted(opts.signal)
+            const page = await doc.getPage(n)
+            try {
+                const opList: any = await withTimeout(page.getOperatorList(), Math.max(0, Number(opts.timeoutMs) || 0))
+                for (let i = 0; i < opList.fnArray.length; i++) {
+                    const fn = opList.fnArray[i]
+                    if (fn === OPS.paintImageXObject
+                        || fn === OPS.paintInlineImageXObject
+                        || fn === OPS.paintJpegXObject) {
+                        return true
+                    }
+                }
+            } finally {
+                page.cleanup()
+            }
+        }
+        return false
     } finally {
         try { await task.destroy() } catch { /* 忽略清理失败 */ }
     }

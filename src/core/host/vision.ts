@@ -12,6 +12,7 @@
  */
 import { createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
+import { createCanvas, loadImage } from '@napi-rs/canvas'
 import { BlockAssembler, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { messageOf } from '../index.js'
 import { DEFAULT_DESCRIBE_PROMPT, DESCRIBE_SYSTEM, DESCRIBE_CACHE_LIMIT } from './config.js'
@@ -164,6 +165,28 @@ function effectivePrompt(cfg: Record<string, any>, prompt?: string): string {
 const ADMITTED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
 
 /**
+ * 读取图片；附件库/直连端点不支持的格式（BMP/SVG/AVIF/TIFF 等）先用 @napi-rs/canvas
+ * 解码并重编码为 PNG，保证「所有被 fileKind 判为图片的格式」都能识别。
+ * 返回 { data, mediaType }：mediaType 恒为附件库可接收的实际类型。
+ */
+export async function prepareImageBytes(imagePath: string): Promise<{ data: Buffer; mediaType: string; originalMime: string }> {
+    const originalMime = mimeFor(imagePath)
+    const raw = await fs.readFile(imagePath)
+    if (ADMITTED_IMAGE_TYPES.has(originalMime)) return { data: raw, mediaType: originalMime, originalMime }
+    try {
+        const img = await loadImage(raw)
+        if (!(img.width > 0) || !(img.height > 0)) throw new Error('解码尺寸无效')
+        const canvas = createCanvas(img.width, img.height)
+        const ctx = canvas.getContext('2d')
+        ctx.drawImage(img, 0, 0)
+        return { data: canvas.toBuffer('image/png'), mediaType: 'image/png', originalMime }
+    } catch (error) {
+        throw new Error('该图片格式（' + (originalMime || '未知') + '）无法转码为可识别格式'
+            + (error instanceof Error ? '：' + error.message.slice(0, 200) : ''))
+    }
+}
+
+/**
  * 直连兜底：官方 llm.stream + pi-ai adapter 链路不可用时，按 providerRef 直连
  * OpenAI 兼容 /chat/completions（image_url base64 + 非流式）。仅作为故障转移，官方链路优先。
  */
@@ -202,8 +225,7 @@ export async function describeViaDirectHttp(
 
     const baseUrl = String(profile.baseURL).replace(/\/+$/, '')
     const endpoint = baseUrl + '/chat/completions'
-    const data = await fs.readFile(imagePath)
-    const mime = mimeFor(imagePath)
+    const prepared = await prepareImageBytes(imagePath)
     const finalPrompt = effectivePrompt(cfg, prompt)
     const body: Record<string, any> = {
         model: parsed.model,
@@ -212,7 +234,7 @@ export async function describeViaDirectHttp(
             {
                 role: 'user',
                 content: [
-                    { type: 'image_url', image_url: { url: 'data:' + mime + ';base64,' + data.toString('base64') } },
+                    { type: 'image_url', image_url: { url: 'data:' + prepared.mediaType + ';base64,' + prepared.data.toString('base64') } },
                     { type: 'text', text: finalPrompt },
                 ],
             },
@@ -282,13 +304,9 @@ export async function describeImage(
     if (llm === undefined || typeof llm.stream !== 'function') {
         throw new Error('LLM 服务不可用：无法调用多模态模型')
     }
-    const data = await fs.readFile(imagePath)
-    const mime = mimeFor(imagePath)
-    if (!ADMITTED_IMAGE_TYPES.has(mime)) {
-        throw new Error('该图片格式（' + (mime || '未知') + '）不受附件库支持，识别失败（仅支持 PNG/JPEG/WebP/GIF）')
-    }
     signal?.throwIfAborted()
-    const [ref] = await attachments.saveImages([{ data, mediaType: mime }])
+    const prepared = await prepareImageBytes(imagePath)
+    const [ref] = await attachments.saveImages([{ data: prepared.data, mediaType: prepared.mediaType }])
     const finalPrompt = effectivePrompt(cfg, prompt)
     const userMessage = createUserMessage({
         source: { kind: 'plugin', plugin: 'dsh-omnifile' },

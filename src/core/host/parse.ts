@@ -17,14 +17,14 @@ import { uploadsImagesDir } from './paths.js'
 import { logger } from './logger.js'
 import { processText } from './text.js'
 import { anydocToMarkdown, extractZip } from './npx.js'
-import { renderPdfPages } from './pdfrender.js'
+import { pdfHasRasterImages, renderPdfPages } from './pdfrender.js'
 import { mimeFor } from './extensions.js'
 
-/** PDF 扫描页兜底策略：auto=仅当 anydoc 提取不到文本时逐页渲染识别；force=总是渲染逐页识别。 */
-function shouldScanPdfFallback(cfg: Record<string, any>, isPdf: boolean, mdLooksUnsupported: boolean): boolean {
+/** PDF 扫描页兜底策略：auto=anydoc 提取不到文本或页面含位图时逐页渲染识别；force=总是渲染逐页识别。 */
+function shouldScanPdfFallback(cfg: Record<string, any>, isPdf: boolean, mdLooksUnsupported: boolean, hasRasterImages = false): boolean {
     const mode = String(cfg.pdfScan || 'auto').toLowerCase()
     if (mode === 'force') return isPdf
-    return isPdf && mdLooksUnsupported
+    return isPdf && (mdLooksUnsupported || hasRasterImages === true)
 }
 
 /** 文档归档格式（zip 结构，内嵌图片可通过解压提取）。 */
@@ -178,14 +178,27 @@ async function processDocument(
     }
     body = String(body ?? '')
 
-    /* 扫描 PDF 兜底：anydoc 提取不到文本（或 force 模式）时渲染每页为图片后逐页识别。 */
+    /* 扫描 PDF 兜底：anydoc 提取不到文本 / 页面含位图（智能闸门）/ force 模式时，
+     * 渲染每页为图片后逐页识别，避免图文混排、贴图或扫描页被静默丢弃。 */
     const mdLooksUnsupported = body === '' || mdError !== undefined
         || /unsupported|no extractable text|scanned|needsOcr|OCR/i.test(body)
-    if (isPdf && shouldScanPdfFallback(cfg, true, mdLooksUnsupported)) {
-        logger.info('scan fallback decision', { file: fileName, mdLooksUnsupported, scanMode: cfg.pdfScan })
+    let hasRasterImages = false
+    /* 注意：isPdf 必须传变量而非字面量 true——esbuild 小函数内联优化会把「所有调用点传常量 true」
+     * 的函数体内 `isPdf && (...)` 折叠掉，导致导出的兜底判定函数对非 PDF 也返回 true（回归测试抓到过）。 */
+    if (isPdf && !shouldScanPdfFallback(cfg, isPdf, mdLooksUnsupported, false)) {
+        /* 智能闸门：anydoc 虽成功提出文字，仍检测页面是否含位图——纯文字 PDF 保持轻量直取。 */
+        logger.info('pdf raster gate', { file: fileName, scanMode: cfg.pdfScan })
+        try {
+            hasRasterImages = await pdfHasRasterImages(filePath, { timeoutMs, signal })
+        } catch (error) {
+            logger.warn('pdf raster gate 检测失败（' + fileName + '）：' + messageOf(error).slice(0, 200))
+        }
+    }
+    if (isPdf && shouldScanPdfFallback(cfg, isPdf, mdLooksUnsupported, hasRasterImages)) {
+        logger.info('scan fallback decision', { file: fileName, mdLooksUnsupported, hasRasterImages, scanMode: cfg.pdfScan })
         try {
             await fs.mkdir(imagesDir, { recursive: true })
-            onProgress?.({ stage: 'image', detail: '正在渲染 PDF 各页为图片（npx）...', done: 0, total: 1 })
+            onProgress?.({ stage: 'image', detail: '正在渲染 PDF 各页为图片...', done: 0, total: 1 })
             const pages = await renderPdfPages(filePath, imagesDir, { timeoutMs, signal, scale: 2 })
             if (pages.length > 0) {
                 onProgress?.({ stage: 'image', detail: '正在识别扫描页 0/' + pages.length + '...', done: 0, total: pages.length })
@@ -212,7 +225,8 @@ async function processDocument(
     const docImages: ParseResult['images'] = []
     const fileExt = filePath.split('.').pop()?.toLowerCase() ?? ''
     if (!isPdf && ZIP_DOC_EXTENSIONS.has(fileExt)) {
-        const mediaDir = join(imagesDir, 'doc-media-' + String(Date.now()))
+        /* 目录名必须唯一（Date.now + 随机后缀）：多文件并发解析时若同名会互相覆盖/串图。 */
+        const mediaDir = join(imagesDir, 'doc-media-' + String(Date.now()) + '-' + Math.random().toString(36).slice(2, 10))
         try {
             onProgress?.({ stage: 'image', detail: '正在提取文档内嵌图片（npx）...', done: 0, total: 1 })
             await fs.mkdir(mediaDir, { recursive: true })

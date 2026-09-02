@@ -40,7 +40,7 @@ export const Config: ReturnType<typeof z.object> = z.object({
     maxTokens: z.number().default(16384).description('多模态模型单次输出最大 token 数（默认 16384）'),
     maxBatchFiles: z.number().default(20).description('单次上传文件总数上限（图片也是文件；默认 20）'),
     logLevel: z.string().default('warn').description('日志级别：debug/info/warn/error（debug 最详细，便于排障）'),
-    pdfScan: z.string().default('auto').description('PDF 扫描页兜底：auto=仅当提取不到文本时逐页渲染识别；force=无论是否有文本都逐页渲染识别（适合扫描件与图文混排文档，成本较高）'),
+    pdfScan: z.string().default('auto').description('PDF 处理策略：auto=默认智能模式，anydoc 提取不到文本或检测到页面含位图（图文混排/扫描件）时自动逐页渲染识别，纯文字 PDF 保持轻量直取；force=无论是否可提取文字都逐页渲染识别（最完整但成本最高）'),
 })
 
 /* 旧 settings.yaml 中的多余键由 DSH settings 层自动忽略，不报错。 */

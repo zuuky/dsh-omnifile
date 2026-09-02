@@ -51,3 +51,7 @@ export function apply(ctx: any, config: Record<string, any> = {}): () => void {
 }
 
 export { LOG_PREFIX }
+/* 供测试与外部复用：进程内 PDF 分页渲染与位图检测（pdfjs-dist + @napi-rs/canvas）。 */
+export { pdfHasRasterImages, renderPdfPages } from '../core/host/pdfrender.js'
+/* 供测试与外部复用：图片读取与转码（BMP/SVG 等 → PNG）。 */
+export { prepareImageBytes } from '../core/host/vision.js'

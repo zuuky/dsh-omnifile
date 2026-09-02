@@ -18,6 +18,16 @@ export declare function modelSupportsImage(ctx: any, provider: string, model: st
 /** 多模态校验：模型不支持图片输入时抛可操作错误（dshomnifile 不对图片识别，提示用户）。 */
 export declare function assertModelSupportsImage(ctx: any, provider: string, model: string): Promise<void>;
 /**
+ * 读取图片；附件库/直连端点不支持的格式（BMP/SVG/AVIF/TIFF 等）先用 @napi-rs/canvas
+ * 解码并重编码为 PNG，保证「所有被 fileKind 判为图片的格式」都能识别。
+ * 返回 { data, mediaType }：mediaType 恒为附件库可接收的实际类型。
+ */
+export declare function prepareImageBytes(imagePath: string): Promise<{
+    data: Buffer;
+    mediaType: string;
+    originalMime: string;
+}>;
+/**
  * 直连兜底：官方 llm.stream + pi-ai adapter 链路不可用时，按 providerRef 直连
  * OpenAI 兼容 /chat/completions（image_url base64 + 非流式）。仅作为故障转移，官方链路优先。
  */

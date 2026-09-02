@@ -64,7 +64,7 @@ omnifile:
   pdfScan: auto          # auto / force —— 扫描件与图文混排 PDF 的处理策略
 ```
 
-- `pdfScan`：`auto`（默认）只在 anydoc 提取不到文本时才把 PDF 逐页渲染为图片识别；**扫描页 + 文字混排**的 PDF 里 anydoc 若能抽到部分文字，`auto` 不会触发逐页渲染，图片页会丢失——这类文件请改用 `force`（任何 PDF 都逐页渲染识别，成本较高）。
+- `pdfScan`：`auto`（默认，智能模式）：anydoc 提取不到文本、**或检测到页面含位图**（纯扫描件 / 图文混排 / 贴图）时，自动逐页渲染为图片识别，避免图片内容被静默丢弃；**纯文字 PDF 保持轻量直取**（不渲染、不 OCR，成本最低）。`force`：任何 PDF 都逐页渲染识别（最完整，成本最高，每页一次多模态调用）。
 - **扫描 PDF 的逐页渲染为插件进程内完成（pdfjs-dist + @napi-rs/canvas）**，不依赖 Python/PyMuPDF 或任何本机工具，Windows/macOS/Linux 通用。插件已为 pdf.js 配置 `wasmUrl` 等资源路径，CCITT 传真 / JBIG2 编码的 1-bit 扫描件也能正确渲染（早期 npx 方案因缺失 `wasmUrl` 会把这些页面渲染成纯白，已废弃）。
 - 日志出处（双份，便于定位）：
   - **宿主端**：每条日志同时镜像到 DSH 宿主 `ctx.logger` 和 `console.error`。DSH 会把 `ctx.logger` 持久化到

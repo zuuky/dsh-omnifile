@@ -57,14 +57,13 @@ async function parseForTool(
         const text = await describeImageCached(ctx, cfg, raw, describePromptFor(cfg, question), signal, agent)
         return '\n图片解析结果（' + raw + '）：\n' + text
     }
-    if (kind === 'text') {
-        const text = await fs.readFile(raw, 'utf8')
-        return '\n文本内容（' + raw + '）：\n' + text
-    }
-    if (kind === 'doc') {
-        /* 用运行时 kind 变量（不用字面量）传入，避免打包器常量折叠掉其他分支 */
+    if (kind === 'text' || kind === 'doc') {
+        /* 统一走 processFile：文本走多编码解码（UTF-16/GB18030/BOM 等）+ JSON/HTML 处理，
+         * 文档走 anydoc 全管线（内嵌图片/扫描页兜底）。
+         * 用运行时 kind 变量（不用字面量）传入，避免打包器常量折叠掉其他分支。 */
         const result = await processFile(ctx, cfg, cwd, raw, kind, basename(raw), undefined, signal)
-        return '\n文档解析结果（' + raw + '）：\n' + result.markdown
+        const head = kind === 'text' ? '文本内容' : '文档解析结果'
+        return '\n' + head + '（' + raw + '）：\n' + result.markdown
     }
     return '\n该文件类型暂不支持解析（已忽略，可用本地软件打开查看）：' + raw
 }
@@ -125,8 +124,16 @@ export function registerOmnifileTool(ctx: any, getConfig: () => Record<string, a
             const signal = exec?.signal
             try {
                 const cfg = getConfig()
-                const results = await Promise.all(raws.map((raw) =>
-                    parseForTool(ctx, cfg, cwd, raw, question, exec?.agent, signal)))
+                /* 逐文件解析并互相隔离：单个文件失败不拖垮整批，失败信息内联到对应文件的结果里。 */
+                const results = await Promise.all(raws.map(async (raw, index) => {
+                    try {
+                        return await parseForTool(ctx, cfg, cwd, raw, question, exec?.agent, signal)
+                    } catch (error) {
+                        /* 取消（abort）必须向外传播终止整批；只有真实的单文件错误才内联隔离。 */
+                        if (signal !== undefined && signal.aborted) throw error
+                        return '\n文件' + String(index + 1) + '（' + raw + '）解析失败：' + messageOf(error)
+                    }
+                }))
                 const text = results.length === 1
                     ? results[0]
                     : results.map((chunk, index) => {
