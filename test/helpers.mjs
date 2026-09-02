@@ -1,5 +1,5 @@
 /**
- * dsh-omnifile 回归测试共享工具（针对 0.1.2-alpha.1 重构实现）。
+ * dsh-omnifile 回归测试共享工具。
  * 所有功能测试都针对 lib/ 构建产物。
  */
 import fs from 'node:fs'

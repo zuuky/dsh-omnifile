@@ -45,4 +45,4 @@ async function readJsonBody(req: any, maxBytes: number = MAX_REQUEST_BODY_BYTES)
     }
 }
 
-export { readBody, writeJson, readJsonBody }
+export { writeJson, readJsonBody }

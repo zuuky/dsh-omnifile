@@ -96,5 +96,3 @@ export async function enumerateModels(ctx: any): Promise<any[]> {
     if (providers.length === 0) logger.debug('enumerateModels empty')
     return providers
 }
-
-export { VISION_HINT_RE, catalogByNs, looksVision }

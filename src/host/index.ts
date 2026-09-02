@@ -3,11 +3,11 @@
  *
  * 职责：注册设置命名空间（settings）+ 装配最小 /api/omnifile/* 路由 + 注册 dshomnifile 工具。
  */
-import {NAMESPACE} from '../core/index.js'
-import {Config} from '../core/host/config.js'
-import {bindHostLogger, getLogLevel, LOG_PREFIX, logger, syncLogLevel, unbindHostLogger} from '../core/host/logger.js'
-import {registerRoutes} from '../core/host/routes.js'
-import {registerOmnifileTool} from '../core/host/tools.js'
+import { NAMESPACE } from '../core/index.js'
+import { Config } from '../core/host/config.js'
+import { bindHostLogger, getLogLevel, LOG_PREFIX, logger, syncLogLevel, unbindHostLogger } from '../core/host/logger.js'
+import { registerRoutes } from '../core/host/routes.js'
+import { registerOmnifileTool } from '../core/host/tools.js'
 
 export const name = 'dsh-omnifile'
 /* sessions 必须注入：/save、/open 的 handler 经 sessionCwd 访问 ctx.sessions.get(...).header.cwd

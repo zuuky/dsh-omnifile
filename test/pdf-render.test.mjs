@@ -2,10 +2,8 @@
  * 传真/扫描 PDF 渲染回归测试（进程内 pdfjs-dist 渲染器，见 src/core/host/pdfrender.ts）。
  * 运行：node --test
  *
- * 背景：早期实现依赖 `npx pdf-to-png-converter`，该包向 pdf.js 传参时未配置 `wasmUrl`，
- * 导致 CCITT 传真 / JBIG2 编码的 1-bit 扫描件解码失败并被静默渲染成纯白页。
- * 本测试使用真实 CCITT 传真样本（test/fixtures/scanned-ccitt.pdf）做回归：
- * 渲染出的 PNG 必须包含非白色像素，且体积远超全白页。
+ * 使用真实 CCITT 传真样本（test/fixtures/scanned-ccitt.pdf）：渲染出的 PNG
+ * 必须包含非白色像素、体积远超全白页——确保 1-bit 传真/扫描页被正确解码。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'

@@ -37,4 +37,4 @@ function mimeFor(path: string): string {
     return MIME_BY_EXT[ext] ?? 'application/octet-stream'
 }
 
-export { IMAGE_EXTENSIONS, TEXT_EXTENSIONS, MEDIA_EXTENSIONS, DOC_EXTENSIONS_FALLBACK, MIME_BY_EXT, fileKind, mimeFor }
+export { fileKind, mimeFor }

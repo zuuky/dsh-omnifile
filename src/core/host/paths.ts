@@ -1,11 +1,9 @@
 /**
  * 工作区路径与会话工作目录解析 + 文件落盘。
  */
-import fs from 'node:fs/promises'
 import { basename, join, resolve, sep } from 'node:path'
-import { messageOf, SOURCE_REF } from '../index.js'
+import { SOURCE_REF } from '../index.js'
 import { NAME_CHAR_LIMIT } from './config.js'
-import { logger } from './logger.js'
 
 /** 无会话工作目录的错误文案。 */
 const ERR_NO_CWD = '当前会话没有工作目录'
@@ -71,24 +69,4 @@ function resolveToolPath(cwd: string, rawPath: unknown): string {
     /* 相对路径（@ 工作区文件选择）按会话 cwd 归一，绝对路径原样保留。 */
     return workspaceResolve(cwd, raw)
 }
-
-/** 由源文件路径推导解析结果路径（<workspace>/uploads/<源文件名>.md）。 */
-function parsedMarkdownPath(cwd: string, sourcePath: string, sourceName?: string): string {
-    const name = sanitizeName(sourceName || basename(sourcePath)) || 'file'
-    return join(resolve(cwd), 'uploads', name + '.md')
-}
-
-
-/** 把解析出的 Markdown 落盘到 <uploads>/<源文件名>.md，供大模型 read。 */
-async function writeParsedMarkdown(cwd: string, sourcePath: string, markdown: string, sourceName?: string): Promise<string | undefined> {
-    try {
-        const parsedPath = parsedMarkdownPath(cwd, sourcePath, sourceName)
-        await fs.mkdir(uploadsDir(cwd), { recursive: true })
-        await fs.writeFile(parsedPath, String(markdown ?? ''), 'utf8')
-        return parsedPath
-    } catch (error) {
-        logger.warn('写解析结果失败（' + sourcePath + '）：' + messageOf(error))
-        return undefined
-    }
-}
-export { uploadsDir, uploadsImagesDir, sessionCwd, assertWorkspacePath, workspaceResolve, sanitizeName, resolveToolPath, parsedMarkdownPath, writeParsedMarkdown }
+export { uploadsDir, uploadsImagesDir, sessionCwd, workspaceResolve, sanitizeName, resolveToolPath }

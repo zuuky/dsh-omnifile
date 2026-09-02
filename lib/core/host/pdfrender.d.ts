@@ -9,8 +9,7 @@ export interface RenderPdfPagesOptions {
     scale?: number;
 }
 /**
- * 把 PDF 每页渲染为 PNG 写进 outDir，返回按页序排列的 PNG 绝对路径。
- * 输出命名 `<输入名>_page_<n>.png`，与早期 npx 方案保持一致。
+ * 把 PDF 每页渲染为 PNG 写进 outDir，返回按页序排列的 PNG 绝对路径（命名 `<输入名>_page_<n>.png`）。
  * 单页失败不拖垮整体：只要有产出页即成功；所有页都失败才抛错。
  */
 export declare function renderPdfPages(filePath: string, outDir: string, opts?: RenderPdfPagesOptions): Promise<string[]>;

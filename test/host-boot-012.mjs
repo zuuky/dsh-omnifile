@@ -80,7 +80,7 @@ test('apply：注册 omnifile 命名空间 + 5 条精确路由 + 仅注册 dshom
     assert.doesNotThrow(() => dispose(), 'disposer 可调用')
 })
 
-test('config/models 路由 handler：收到 (req, res)，把 JSON 写入真正的 res（回归：曾经 res=req 导致 400、设置页无法加载模型）', async () => {
+test('config/models 路由 handler：收到 (req, res)，把 JSON 写入真实 res（回归）', async () => {
     const { ctx, routes } = makeCtx()
     let dispose
     dispose = apply(ctx, {})

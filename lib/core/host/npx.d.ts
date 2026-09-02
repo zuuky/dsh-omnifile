@@ -1,26 +1,3 @@
-export interface CliResult {
-    code: number;
-    stdout: string;
-    stderr: string;
-}
-/** 拼接 npx 调用参数（纯函数，便于测试）：npx -y <pkg> <args...>。 */
-export declare function npxArgs(rest: string[]): string[];
-/**
- * spawn 执行命令并收集输出；超时/外部信号中止会 kill 子进程。
- * Windows 下用 npx.cmd（批处理），shell:true 由 Node 负责正确处理参数引号。
- */
-export declare function runCli(command: string, args: string[], opts?: {
-    timeoutMs?: number;
-    signal?: AbortSignal;
-    cwd?: string;
-}): Promise<CliResult>;
-/** 运行 npx 命令（npx -y <args...>），返回 stdout；非 0 退出码抛错。 */
-export declare function npxRun(rest: string[], opts?: {
-    timeoutMs?: number;
-    signal?: AbortSignal;
-    cwd?: string;
-    label?: string;
-}): Promise<string>;
 /** anydoc CLI：把文档（doc/docx/odt/pdf/ppt/pptx/rtf/epub/xlsx...）转成 Markdown 输出。 */
 export declare function anydocToMarkdown(filePath: string, opts?: {
     timeoutMs?: number;

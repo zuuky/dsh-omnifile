@@ -84,7 +84,7 @@ function describeGate<T>(cfg: Record<string, any>, task: () => Promise<T>): Prom
  * ═══════════════════════════════════════════════════════════════════ */
 
 /** providerRef → {provider, model}；无法解析返回 null。 */
-export function parseProviderRef(providerRef: string): { provider: string; model: string } | null {
+function parseProviderRef(providerRef: string): { provider: string; model: string } | null {
     if (typeof providerRef !== 'string' || providerRef === '') return null
     const parts = providerRef.split('/')
     if (parts.length < 3) return null
@@ -92,7 +92,7 @@ export function parseProviderRef(providerRef: string): { provider: string; model
 }
 
 /** provider 名 = providerRef 第二段（该段就是多模态模型所在 provider/adapter 的注册名）。 */
-export function resolveProviderName(_ctx: any, providerRef: string): string | null {
+function resolveProviderName(_ctx: any, providerRef: string): string | null {
     const parsed = parseProviderRef(providerRef)
     return parsed === null ? null : parsed.provider
 }
@@ -115,7 +115,7 @@ function currentModelOf(ctx: any, agent: any): { provider: string; model: string
  * 由配置解析当前生效的多模态调用参数（{provider, model}）。
  * 未配置 providerRef 时默认使用当前会话选中的模型；两者都不可用时抛可操作错误。
  */
-export async function resolveProvider(ctx: any, cfg: Record<string, any>, agent?: any): Promise<{ provider: string; model: string }> {
+async function resolveProvider(ctx: any, cfg: Record<string, any>, agent?: any): Promise<{ provider: string; model: string }> {
     const ref = String(cfg.providerRef || '')
     if (ref !== '') {
         const parsed = parseProviderRef(ref)
@@ -130,7 +130,7 @@ export async function resolveProvider(ctx: any, cfg: Record<string, any>, agent?
 }
 
 /** 判断模型是否支持图片输入（adapter 声明 inputModalities 为准；无法确定返回 undefined）。 */
-export async function modelSupportsImage(ctx: any, provider: string, model: string): Promise<boolean | undefined> {
+async function modelSupportsImage(ctx: any, provider: string, model: string): Promise<boolean | undefined> {
     const llm = ctx.get('llm')
     if (llm === undefined || typeof llm.resolveModelInfo !== 'function') return undefined
     try {
@@ -142,7 +142,7 @@ export async function modelSupportsImage(ctx: any, provider: string, model: stri
 }
 
 /** 多模态校验：模型不支持图片输入时抛可操作错误（dshomnifile 不对图片识别，提示用户）。 */
-export async function assertModelSupportsImage(ctx: any, provider: string, model: string): Promise<void> {
+async function assertModelSupportsImage(ctx: any, provider: string, model: string): Promise<void> {
     const image = await modelSupportsImage(ctx, provider, model)
     if (image === false) {
         throw new Error('当前配置的模型不支持图片输入（' + provider + '/' + model + '），dshomnifile 将不对图片进行识别。'
@@ -190,7 +190,7 @@ export async function prepareImageBytes(imagePath: string): Promise<{ data: Buff
  * 直连兜底：官方 llm.stream + pi-ai adapter 链路不可用时，按 providerRef 直连
  * OpenAI 兼容 /chat/completions（image_url base64 + 非流式）。仅作为故障转移，官方链路优先。
  */
-export async function describeViaDirectHttp(
+async function describeViaDirectHttp(
     ctx: any,
     cfg: Record<string, any>,
     imagePath: string,
@@ -240,7 +240,7 @@ export async function describeViaDirectHttp(
             },
         ],
         stream: false,
-        max_tokens: cfg.maxTokens >= 1 ? cfg.maxTokens : 8192,
+        max_tokens: cfg.maxTokens >= 1 ? cfg.maxTokens : 16384,
     }
     /* 直连兼容 vllm/sglang/llamacpp：模板型框架显式关思考（llamacpp 忽略未知字段）。 */
     const thinkingFormat = String(profile?.compat?.thinkingFormat ?? '')
@@ -286,7 +286,7 @@ export async function describeViaDirectHttp(
  * @param prompt - 发送给模型的提问（缺省用 cfg.describePrompt 模板）。
  * @param agent - 会话 agent（用于未配置时默认当前会话模型）。
  */
-export async function describeImage(
+async function describeImage(
     ctx: any,
     cfg: Record<string, any>,
     imagePath: string,
@@ -328,7 +328,7 @@ export async function describeImage(
             provider,
             model,
             messages: [userMessage],
-            maxTokens: cfg.maxTokens >= 1 ? cfg.maxTokens : 8192,
+            maxTokens: cfg.maxTokens >= 1 ? cfg.maxTokens : 16384,
             signal: controller.signal,
         }
         if (effort !== undefined) opts.reasoningEffort = effort

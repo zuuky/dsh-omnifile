@@ -4,7 +4,7 @@
  */
 export const LOG_PREFIX = '[dsh-omnifile]'
 
-export const LOG_LEVELS = ['debug', 'info', 'warn', 'error'] as const
+const LOG_LEVELS = ['debug', 'info', 'warn', 'error'] as const
 export type LogLevel = (typeof LOG_LEVELS)[number]
 
 const LEVEL_RANK: Record<LogLevel, number> = { debug: 0, info: 1, warn: 2, error: 3 }
@@ -36,7 +36,7 @@ export function getLogLevel(): LogLevel {
     return currentLevel
 }
 
-export function isLevelEnabled(level: LogLevel): boolean {
+function isLevelEnabled(level: LogLevel): boolean {
     return LEVEL_RANK[level] >= LEVEL_RANK[currentLevel]
 }
 

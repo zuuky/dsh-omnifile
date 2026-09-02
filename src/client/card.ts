@@ -5,7 +5,7 @@
  */
 import * as React from 'react'
 import { SOURCE_REF } from '../core/index.js'
-import { basenameOf, escapeRegExp, iconFor, isImagePath, textOf } from '../core/client/util.js'
+import { basenameOf, escapeRegExp, iconFor, isImagePath, mediaUrl, textOf } from '../core/client/util.js'
 import { OmnifileController } from './controller.js'
 import { logger } from '../core/client/logger.js'
 
@@ -65,10 +65,6 @@ export function extractFilesAll(content: any): ParsedFile[] {
     return files
 }
 
-/** 图片预览 URL（宿主按会话 cwd 解析，支持相对路径）。 */
-function mediaUrl(sessionId: string, path: string): string {
-    return '/api/omnifile/media?sessionId=' + encodeURIComponent(String(sessionId || '')) + '&path=' + encodeURIComponent(String(path))
-}
 /** 伪造 chatNode 节点构造（与官方 chatNode 同形）。
  *  location 固定为 unresolved：卡片按 anchorSeq（=用户消息 seq - 0.5）纯位置排序，
  *  若传入 turn/step location，会被会话折叠逻辑提升到用户消息之后（显示在气泡下方）。

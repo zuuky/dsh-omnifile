@@ -176,7 +176,4 @@ async function processText(filePath: string, fileName: string): Promise<{ markdo
     return { markdown: raw, images: [], truncated: false }
 }
 
-export {
-    countReplacement, decodeWith, utf32Decode, tryUtf16NoBom, decodeText,
-    htmlToText, isBinaryish, processText,
-}
+export { processText }

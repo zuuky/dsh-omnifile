@@ -1,13 +1,10 @@
 /**
  * PDF 分页渲染（进程内，跨平台通用）。
  *
- * 背景：早期实现通过 `npx pdf-to-png-converter` 渲染，但该包向 pdf.js 传参时漏配
- * `wasmUrl`，导致含 CCITT 传真 / JBIG2 图像（1-bit 扫描件）的 PDF 在 Node 下解码失败
- * 并静默渲染成纯白页。本模块改为进程内直接使用 `pdfjs-dist` + `@napi-rs/canvas`，
- * 并正确配置 `wasmUrl / cMapUrl / standardFontDataUrl`：
- *  - pdf.js v6 的 1-bit（CCITT/JBIG2）解码依赖 wasm 或 JS 兜底（jbig2.wasm /
- *    jbig2_nowasm_fallback.js），必须给出 `wasmUrl`（指向包内 `wasm/` 目录）；
- *  - `cmaps/` 用于 CID 字体，`standard_fonts/` 用于标准 14 字体回退。
+ * 直接使用 `pdfjs-dist` + `@napi-rs/canvas` 渲染，并配置 pdf.js 所需的资源路径：
+ *  - `wasmUrl`：指向包内 `wasm/` 目录——1-bit 的 CCITT / JBIG2 图像解码依赖其中的
+ *    wasm 或 JS 兜底（jbig2.wasm / jbig2_nowasm_fallback.js）；
+ *  - `cMapUrl` / `standardFontDataUrl`：CID 字体与标准 14 字体回退。
  *
  * 依赖均为跨平台预编译（pdfjs-dist 纯 JS；@napi-rs/canvas 各平台预构建），
  * Windows / macOS / Linux 通用，无需本机预装任何工具。
@@ -141,8 +138,7 @@ async function openPdf(filePath: string, opts: RenderPdfPagesOptions): Promise<O
 }
 
 /**
- * 把 PDF 每页渲染为 PNG 写进 outDir，返回按页序排列的 PNG 绝对路径。
- * 输出命名 `<输入名>_page_<n>.png`，与早期 npx 方案保持一致。
+ * 把 PDF 每页渲染为 PNG 写进 outDir，返回按页序排列的 PNG 绝对路径（命名 `<输入名>_page_<n>.png`）。
  * 单页失败不拖垮整体：只要有产出页即成功；所有页都失败才抛错。
  */
 export async function renderPdfPages(

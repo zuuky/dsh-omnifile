@@ -73,6 +73,11 @@ function basenameOf(path: string): string {
     return String(path || '').split(/[\\/]/).pop() || ''
 }
 
+/** 宿主 /api/omnifile/media 图片读取 URL（工作区路径可相对，宿主按会话 cwd 解析）。 */
+function mediaUrl(sessionId: string, path: string): string {
+    return '/api/omnifile/media?sessionId=' + encodeURIComponent(String(sessionId || '')) + '&path=' + encodeURIComponent(String(path))
+}
+
 /** 是否图片路径（按扩展名判断）。 */
 function isImagePath(path: string): boolean {
     return /\.(png|jpe?g|gif|webp|bmp|svg|avif|tiff?)$/i.test(String(path || ''))
@@ -102,4 +107,4 @@ function setPath(obj: any, segs: string[], val: any): any {
     return obj
 }
 
-export { id, messageOf, useStore, iconFor, collectFiles, textOf, basenameOf, isImagePath, escapeRegExp, setPath }
+export { id, messageOf, useStore, iconFor, collectFiles, textOf, basenameOf, mediaUrl, isImagePath, escapeRegExp, setPath }

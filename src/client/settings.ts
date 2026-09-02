@@ -1,11 +1,11 @@
 /**
- * 设置页「DshOmniFile」小节：选择多模态模型（providerRef，仅多模态模型）+ 并发/template/maxTokens 等参数。
+ * 设置页「DshOmniFile」小节：选择多模态模型（providerRef，仅多模态模型）+ 并发/识图提示词/maxTokens 等参数。
  * 模型目录来自 /api/omnifile/models（DSH 已配置且支持图片输入的模型）；未选择时默认使用当前会话模型。
  */
 import * as React from 'react'
-import {NAMESPACE} from '../core/index.js'
-import {setPath, useStore} from '../core/client/util.js'
-import {logger} from '../core/client/logger.js'
+import { NAMESPACE } from '../core/index.js'
+import { setPath, useStore } from '../core/client/util.js'
+import { logger } from '../core/client/logger.js'
 
 function OmnifileSettings(props: any): any {
     const scope = props.scope
@@ -110,7 +110,7 @@ function OmnifileSettings(props: any): any {
         React.createElement('hr', { className: 'omnifile-cfg-divider' }),
         React.createElement('div', { className: 'omnifile-cfg-grid' }, [
             field('并发数', numberInput('concurrency', 10, 1, 1, true), '同时识别图片的任务数，超过的自动排队等待，不拒绝（默认 10）'),
-            field('最大 token', numberInput('maxTokens', 8192, 1, 128, true), '单次识图输出最大 token 数（默认 8192）'),
+            field('最大 token', numberInput('maxTokens', 16384, 1, 128, true), '单次识图输出最大 token 数（默认 16384）'),
             field('超时 ms', numberInput('timeoutMs', 60000, 1000, 1000, true), '单次多模态调用超时毫秒数（默认 60000）'),
             field('单文件大小（MB）', React.createElement('input', {
                 className: 'omnifile-cfg-input',

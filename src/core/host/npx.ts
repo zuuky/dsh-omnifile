@@ -1,18 +1,17 @@
 /**
  * 外部工具统一走 npx 运行（anydoc 文档解析、extract-zip 提取文档内嵌图片）。
- * PDF 分页渲染不再走 npx（原先的 pdf-to-png-converter 缺失 wasmUrl 导致传真/扫描件渲染成白页），
- * 已改为进程内 pdfjs-dist 渲染，见 ./pdfrender.ts。
+ * PDF 分页渲染为进程内 pdfjs-dist（见 ./pdfrender.ts），不走 npx。
  */
 import { spawn } from 'node:child_process'
 
-export interface CliResult {
+interface CliResult {
     code: number
     stdout: string
     stderr: string
 }
 
 /** 拼接 npx 调用参数（纯函数，便于测试）：npx -y <pkg> <args...>。 */
-export function npxArgs(rest: string[]): string[] {
+function npxArgs(rest: string[]): string[] {
     return ['-y', ...rest]
 }
 
@@ -20,7 +19,7 @@ export function npxArgs(rest: string[]): string[] {
  * spawn 执行命令并收集输出；超时/外部信号中止会 kill 子进程。
  * Windows 下用 npx.cmd（批处理），shell:true 由 Node 负责正确处理参数引号。
  */
-export function runCli(
+function runCli(
     command: string,
     args: string[],
     opts: { timeoutMs?: number; signal?: AbortSignal; cwd?: string } = {},
@@ -71,7 +70,7 @@ export function runCli(
 }
 
 /** 运行 npx 命令（npx -y <args...>），返回 stdout；非 0 退出码抛错。 */
-export async function npxRun(
+async function npxRun(
     rest: string[],
     opts: { timeoutMs?: number; signal?: AbortSignal; cwd?: string; label?: string } = {},
 ): Promise<string> {

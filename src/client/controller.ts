@@ -5,7 +5,7 @@
  * 不提前解析、不锁定/干预发送——模型按需调用 dshomnifile 工具解析。
  */
 import { SOURCE, SOURCE_REF } from '../core/index.js'
-import { id, isImagePath, messageOf } from '../core/client/util.js'
+import { id, isImagePath, mediaUrl, messageOf } from '../core/client/util.js'
 import { logger, setLogLevel } from '../core/client/logger.js'
 
 /** 与 shell 一致的 UI 限额缺省值（启动时由 /api/omnifile/config 覆盖）。 */
@@ -55,11 +55,6 @@ interface OmnifileRecord {
     error?: string
     /** 本地选择的图片即时缩略图（data URL）；@ 选择的工作区图片无此字段。 */
     dataUrl?: string
-}
-
-/** 图片缩略图/预览 URL（工作区路径可相对，宿主按会话 cwd 解析）。 */
-function mediaUrl(sessionId: string, path: string): string {
-    return '/api/omnifile/media?sessionId=' + encodeURIComponent(String(sessionId || '')) + '&path=' + encodeURIComponent(String(path))
 }
 
 class OmnifileController {
