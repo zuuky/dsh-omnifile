@@ -29,6 +29,20 @@
 - DSH **0.1.2-alpha.1 及以上**（Desktop / Web）。
 - 一个**支持图片输入**的多模态模型，并在「设置-模型」中配置好（见「配置」）。
 
+## 安装（从 GitHub）
+
+插件以「成品包」发布：`lib/` 构建产物与 `cordis.patch.yml` 已提交进仓库，安装即用、无需在本机构建（不上传时执行构建脚本，也就没有 pnpm 构建审批门槛）。
+
+```bash
+dsh plugin --profile desktop add github:<你的用户名>/dsh-omnifile
+```
+
+- 安装由 DSH 在对应 profile 目录（`$DSH_HOME/profiles/<profile 名>`）内执行 `pnpm add github:...`：
+  - 运行时依赖（`@napi-rs/canvas`、`pdfjs-dist`、`@firecrawl/anydoc`）自动装进该 profile 的 `node_modules`，无需手动处理；
+  - 装完自动把本插件加入 profile 的插件层，**重启 DSH** 后生效。
+- 文档解析用的 anydoc CLI / extract-zip **不在安装时预装**：首次解析文档时由 `npx` 按需从 npm 仓库拉取固定版本并缓存（需联网；无网络环境首次解析会失败）。
+- Desktop 端 pnpm 由 DSH 自带；Web / CLI 方式要求本机 PATH 中有 `pnpm`。
+
 ## 配置
 
 在 DSH「设置-模型」配置模型后，本插件设置页选择其一保存为 `providerRef`；未选择时默认使用当前会话模型（需支持图片输入）。

@@ -4,6 +4,10 @@
  */
 import { spawn } from 'node:child_process'
 
+/** npx 拉取的 CLI 工具固定版本：首次使用时按需下载并缓存，避免取到未验证的 latest。 */
+const ANYDOC_CLI = '@firecrawl/anydoc@0.1.9'
+const EXTRACT_ZIP_CLI = 'extract-zip@2.0.1'
+
 interface CliResult {
     code: number
     stdout: string
@@ -88,7 +92,7 @@ export async function anydocToMarkdown(
     filePath: string,
     opts: { timeoutMs?: number; signal?: AbortSignal } = {},
 ): Promise<string> {
-    return npxRun(['@firecrawl/anydoc', filePath], {
+    return npxRun([ANYDOC_CLI, filePath], {
         timeoutMs: opts.timeoutMs,
         signal: opts.signal,
         label: 'anydoc 文档解析',
@@ -104,7 +108,7 @@ export async function extractZip(
     outDir: string,
     opts: { timeoutMs?: number; signal?: AbortSignal } = {},
 ): Promise<void> {
-    await npxRun(['extract-zip', filePath, outDir], {
+    await npxRun([EXTRACT_ZIP_CLI, filePath, outDir], {
         timeoutMs: opts.timeoutMs,
         signal: opts.signal,
         label: '解压文档提取图片',

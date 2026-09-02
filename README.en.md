@@ -29,6 +29,20 @@
 - DSH **0.1.2-alpha.1 or newer** (Desktop / Web).
 - A multimodal model supporting image input, configured under **Settings → Models** (see Configuration).
 
+## Installing from GitHub
+
+The plugin is published as a ready-built package: the `lib/` bundles and `cordis.patch.yml` are committed, so installation needs no local build (no build script runs on install, hence no pnpm build-approval gate).
+
+```bash
+dsh plugin --profile desktop add github:<your-username>/dsh-omnifile
+```
+
+- DSH installs it with `pnpm add github:...` inside the profile directory (`$DSH_HOME/profiles/<profile name>`):
+  - runtime dependencies (@napi-rs/canvas, pdfjs-dist, @firecrawl/anydoc) are installed automatically into the profile’s node_modules — nothing to do manually;
+  - the plugin is auto-added to the profile layer — **restart DSH** to activate.
+- The anydoc CLI / extract-zip used for parsing are NOT pre-installed: on the first document parse, `npx` fetches a pinned version from the npm registry on demand and caches it (network required; the first parse fails on an offline machine).
+- Desktop ships its own pnpm; Web / CLI installs require `pnpm` on PATH.
+
 ## Configuration
 
 After configuring a model under DSH “Settings → Models”, pick it in this plugin’s settings page as `providerRef`; without it, the current session model is used (must support images).
