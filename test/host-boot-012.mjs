@@ -11,6 +11,9 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { apply, inject } from '../lib/index.js'
 
 const EXPECTED_ROUTE_PATHS = [
@@ -125,10 +128,12 @@ test('dshomnifile execute：paths 数组并发解析；文件夹/不存在路径
     assert.ok(String(multi.text).includes('b.png'), '第二条路径被处理')
     assert.ok(String(multi.text).includes('引用的路径不存在'), '不存在路径返回提示，不抛错、不遍历')
 
-    /* 目录照：@ 到文件夹时直接返回“不支持解析”，绝不递归/触发多模态。 */
+    /* 目录照：@ 到文件夹时直接返回“不支持解析”，绝不递归/触发多模态。
+     * cwd 用自建临时目录——不依赖任何机器上的既有路径（原硬编码 cwd 在别的机器上是“路径不存在”）。 */
+    const dirCwd = mkdtempSync(join(tmpdir(), 'dsh-omnifile-'))
     const dir = await tool.execute(
         { path: '.' },
-        { agent: { session: { header: { cwd: 'D:/deepseek/dsh-omnifile' } } }, signal: undefined },
+        { agent: { session: { header: { cwd: dirCwd } } }, signal: undefined },
     )
     assert.ok(String(dir.text).includes('文件夹'), '文件夹引用返回不支持提示，不解析不遍历')
     assert.ok(String(dir.text).includes('dsh-omnifile'), '提示带目录名')
