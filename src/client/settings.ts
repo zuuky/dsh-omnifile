@@ -156,8 +156,15 @@ export function installSettings(ctx: any): void {
             inject: () => {
                 let scope: any
                 try {
-                    const binder = ctx.get('settingsScope')
-                    if (binder && typeof binder.bind === 'function') scope = binder.bind({ namespace: NAMESPACE })
+                    /* DSH 0.3.0 起，设置壳通过 configForms 按命名空间服务插件配置
+                     * （ctx.configForms.get(ns) 返回带 getSnapshot/subscribe/set 的表单作用域）。
+                     * 旧的 settingsScope 绑定器（0.1.x/0.2.x）保留为旧宿主的回退路径。 */
+                    const forms = ctx.get('configForms')
+                    if (forms && typeof forms.get === 'function') scope = forms.get(NAMESPACE)
+                    if (scope === undefined || scope === null) {
+                        const binder = ctx.get('settingsScope')
+                        if (binder && typeof binder.bind === 'function') scope = binder.bind({ namespace: NAMESPACE })
+                    }
                 } catch (e) {
                     logger.error('settings scope bind failed', { error: (e && e.message) ? e.message : String(e) })
                     scope = undefined
